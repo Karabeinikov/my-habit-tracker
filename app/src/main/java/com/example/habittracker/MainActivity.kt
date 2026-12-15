@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -55,14 +56,14 @@ import java.util.concurrent.TimeUnit
 // ЦВЕТА ЗАДАЧ
 // ============================================================
 val HABIT_COLORS: List<Int> = listOf(
-    0xFF4CAF50, // зелёный
-    0xFF2196F3, // синий
-    0xFFFF9800, // оранжевый
-    0xFFE91E63, // розовый
-    0xFF9C27B0, // фиолетовый
-    0xFF00BCD4, // бирюзовый
-    0xFFFF5722, // красно-оранжевый
-    0xFF795548  // коричневый
+    0xFF4CAF50.toInt(), // зелёный
+    0xFF2196F3.toInt(), // синий
+    0xFFFF9800.toInt(), // оранжевый
+    0xFFE91E63.toInt(), // розовый
+    0xFF9C27B0.toInt(), // фиолетовый
+    0xFF00BCD4.toInt(), // бирюзовый
+    0xFFFF5722.toInt(), // красно-оранжевый
+    0xFF795548.toInt()  // коричневый
 )
 
 fun habitColor(colorValue: Int): Color = Color(colorValue)
@@ -89,7 +90,7 @@ data class Habit(
 }
 
 // ============================================================
-// НАСТРОЙКИ ПРИЛОЖЕНИЯ
+// НАСТРОЙКИ
 // ============================================================
 enum class ThemeMode { LIGHT, DARK, SYSTEM }
 
@@ -107,7 +108,7 @@ class SettingsRepo(context: Context) {
 }
 
 // ============================================================
-// РЕПОЗИТОРИЙ ЗАДАЧ
+// РЕПОЗИТОРИЙ
 // ============================================================
 class HabitRepository(context: Context) {
     private val prefs = context.getSharedPreferences("habits", Context.MODE_PRIVATE)
@@ -425,7 +426,6 @@ fun MainScreen(
     ) { padding ->
         Column(Modifier.padding(padding).padding(16.dp).fillMaxSize()) {
 
-            // ---- Переключатель месяца ----
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -439,7 +439,6 @@ fun MainScreen(
                 IconButton(onClick = { vm.nextMonth() }) { Icon(Icons.Default.ChevronRight, null) }
             }
 
-            // ---- Общий прогресс за месяц ----
             if (total > 0) {
                 Spacer(Modifier.height(8.dp))
                 Card(
@@ -641,7 +640,7 @@ fun monthNameGen(month: Int) = listOf(
 )[month - 1]
 
 // ============================================================
-// КАЛЕНДАРНАЯ СЕТКА (с цветом задачи)
+// КАЛЕНДАРНАЯ СЕТКА
 // ============================================================
 @Composable
 fun CalendarGrid(
@@ -705,7 +704,7 @@ fun CalendarGrid(
 }
 
 // ============================================================
-// ЭКРАН ДОБАВЛЕНИЯ / ИЗМЕНЕНИЯ ЗАДАЧИ
+// ЭКРАН ДОБАВЛЕНИЯ / ИЗМЕНЕНИЯ
 // ============================================================
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -738,7 +737,6 @@ fun AddEditScreen(
 
             Spacer(Modifier.height(16.dp))
 
-            // Цвет
             Text("🎨 Цвет задачи", fontWeight = FontWeight.Medium)
             Spacer(Modifier.height(8.dp))
             Row(
@@ -766,7 +764,6 @@ fun AddEditScreen(
 
             Spacer(Modifier.height(16.dp))
 
-            // Цель
             Text("🎯 Цель: месяцев в году", fontWeight = FontWeight.Medium)
             Text(if (goal == 0) "Без цели" else "$goal из 12",
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -775,14 +772,12 @@ fun AddEditScreen(
 
             Spacer(Modifier.height(16.dp))
 
-            // Напоминание — день месяца
             Text("🔔 Напоминание: день месяца", fontWeight = FontWeight.Medium)
             Text(if (remDay == 0) "Без напоминания" else "$remDay-го числа",
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             Slider(remDay.toFloat(), { remDay = it.toInt() },
                 valueRange = 0f..28f, steps = 27)
 
-            // Напоминание — час
             if (remDay > 0) {
                 Spacer(Modifier.height(8.dp))
                 Text("⏰ Время напоминания", fontWeight = FontWeight.Medium)
@@ -805,7 +800,7 @@ fun AddEditScreen(
 }
 
 // ============================================================
-// ЭКРАН НАСТРОЕК (тема)
+// ЭКРАН НАСТРОЕК
 // ============================================================
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -857,4 +852,24 @@ fun YearScreen(vm: HabitViewModel, onBack: () -> Unit) {
             title = { Text("Сводка за $year") },
             navigationIcon = { IconButton(onBack) { Icon(Icons.Default.ArrowBack, null) } },
             actions = {
-                IconButton({
+                IconButton({ year-- }) { Icon(Icons.Default.ChevronLeft, null) }
+                IconButton({ year++ }) { Icon(Icons.Default.ChevronRight, null) }
+            })
+    }) { p ->
+        Column(Modifier.padding(p).padding(16.dp).fillMaxSize()) {
+            if (habits.isEmpty()) {
+                Box(Modifier.fillMaxSize(), Alignment.Center) {
+                    Text("Нет задач", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            } else {
+                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    Column {
+                        Row {
+                            Text("Задача", Modifier.width(140.dp),
+                                fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            listOf("Я","Ф","М","А","М","И","И","А","С","О","Н","Д").forEach {
+                                Text(it, Modifier.width(28.dp), textAlign = TextAlign.Center,
+                                    fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            }
+                            Text("Итог", Modifier.width(60.dp), textAlign = TextAlign.Center,
+                                fontWeight
