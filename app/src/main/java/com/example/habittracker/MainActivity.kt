@@ -52,6 +52,22 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 // ============================================================
+// ЦВЕТА ЗАДАЧ
+// ============================================================
+val HABIT_COLORS: List<Int> = listOf(
+    0xFF4CAF50, // зелёный
+    0xFF2196F3, // синий
+    0xFFFF9800, // оранжевый
+    0xFFE91E63, // розовый
+    0xFF9C27B0, // фиолетовый
+    0xFF00BCD4, // бирюзовый
+    0xFFFF5722, // красно-оранжевый
+    0xFF795548  // коричневый
+)
+
+fun habitColor(colorValue: Int): Color = Color(colorValue)
+
+// ============================================================
 // МОДЕЛЬ
 // ============================================================
 data class Habit(
@@ -59,6 +75,8 @@ data class Habit(
     val name: String,
     val goalPerYear: Int = 0,
     val reminderDay: Int = 0,
+    val reminderHour: Int = 9,
+    val colorValue: Int = 0xFF4CAF50.toInt(),
     val comments: Map<String, String> = emptyMap()
 ) {
     fun completedDateIn(year: Int, month: Int): LocalDate? =
@@ -71,7 +89,25 @@ data class Habit(
 }
 
 // ============================================================
-// РЕПОЗИТОРИЙ
+// НАСТРОЙКИ ПРИЛОЖЕНИЯ
+// ============================================================
+enum class ThemeMode { LIGHT, DARK, SYSTEM }
+
+class SettingsRepo(context: Context) {
+    private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+
+    fun loadTheme(): ThemeMode {
+        val s = prefs.getString("theme", "LIGHT") ?: "LIGHT"
+        return try { ThemeMode.valueOf(s) } catch (e: Exception) { ThemeMode.LIGHT }
+    }
+
+    fun saveTheme(mode: ThemeMode) {
+        prefs.edit().putString("theme", mode.name).apply()
+    }
+}
+
+// ============================================================
+// РЕПОЗИТОРИЙ ЗАДАЧ
 // ============================================================
 class HabitRepository(context: Context) {
     private val prefs = context.getSharedPreferences("habits", Context.MODE_PRIVATE)
@@ -89,6 +125,8 @@ class HabitRepository(context: Context) {
                 name = obj.getString("name"),
                 goalPerYear = obj.optInt("goal", 0),
                 reminderDay = obj.optInt("reminderDay", 0),
+                reminderHour = obj.optInt("reminderHour", 9),
+                colorValue = obj.optInt("color", 0xFF4CAF50.toInt()),
                 comments = comments
             )
         }
@@ -102,6 +140,8 @@ class HabitRepository(context: Context) {
             obj.put("name", h.name)
             obj.put("goal", h.goalPerYear)
             obj.put("reminderDay", h.reminderDay)
+            obj.put("reminderHour", h.reminderHour)
+            obj.put("color", h.colorValue)
             val co = JSONObject()
             h.comments.forEach { (k, v) -> co.put(k, v) }
             obj.put("comments", co)
@@ -116,22 +156,32 @@ class HabitRepository(context: Context) {
 // ============================================================
 class HabitViewModel(app: android.app.Application) : AndroidViewModel(app) {
     private val repo = HabitRepository(app)
+    private val settings = SettingsRepo(app)
+
     val habits = mutableStateOf<List<Habit>>(emptyList())
     val viewYear = mutableStateOf(LocalDate.now().year)
     val viewMonth = mutableStateOf(LocalDate.now().monthValue)
+    val themeMode = mutableStateOf(settings.loadTheme())
 
     init {
         habits.value = repo.loadHabits()
         rescheduleAllReminders()
     }
 
-    fun addHabit(name: String, goal: Int, reminderDay: Int) {
+    fun setTheme(mode: ThemeMode) {
+        themeMode.value = mode
+        settings.saveTheme(mode)
+    }
+
+    fun addHabit(name: String, goal: Int, reminderDay: Int, reminderHour: Int, colorValue: Int) {
         if (name.isBlank()) return
         habits.value = habits.value + Habit(
             id = UUID.randomUUID().toString(),
             name = name.trim(),
             goalPerYear = goal.coerceIn(0, 12),
-            reminderDay = reminderDay.coerceIn(0, 28)
+            reminderDay = reminderDay.coerceIn(0, 28),
+            reminderHour = reminderHour.coerceIn(0, 23),
+            colorValue = colorValue
         )
         persist(); rescheduleAllReminders()
     }
@@ -146,10 +196,6 @@ class HabitViewModel(app: android.app.Application) : AndroidViewModel(app) {
         persist(); ReminderScheduler.cancel(getApplication(), id)
     }
 
-    /**
-     * Поставить/снять отметку на дату с комментарием.
-     * Задача выполняется раз в месяц: отметка на другой день переносится.
-     */
     fun toggleDate(habitId: String, date: LocalDate, comment: String = "") {
         habits.value = habits.value.map { h ->
             if (h.id != habitId) return@map h
@@ -166,22 +212,10 @@ class HabitViewModel(app: android.app.Application) : AndroidViewModel(app) {
         persist()
     }
 
-    /** Снять отметку с даты */
     fun removeDate(habitId: String, date: LocalDate) {
         habits.value = habits.value.map { h ->
             if (h.id != habitId) return@map h
             h.copy(comments = h.comments - date.toString())
-        }
-        persist()
-    }
-
-    /** Изменить только комментарий у существующей отметки */
-    fun setComment(habitId: String, date: LocalDate, comment: String) {
-        habits.value = habits.value.map { h ->
-            if (h.id != habitId) return@map h
-            val d = date.toString()
-            if (!h.comments.containsKey(d)) return@map h
-            h.copy(comments = h.comments + (d to comment))
         }
         persist()
     }
@@ -232,7 +266,8 @@ object ReminderScheduler {
         var next = LocalDate.of(now.year, now.monthValue, habit.reminderDay)
         if (!next.isAfter(now)) next = next.plusMonths(1)
         val delayDays = ChronoUnit.DAYS.between(now, next)
-        val initialDelay = TimeUnit.DAYS.toMillis(delayDays) + TimeUnit.HOURS.toMillis(9)
+        val initialDelay = TimeUnit.DAYS.toMillis(delayDays) +
+                TimeUnit.HOURS.toMillis(habit.reminderHour.toLong())
         val data = workDataOf("habit_id" to habit.id, "habit_name" to habit.name)
         val req = PeriodicWorkRequestBuilder<ReminderWorker>(31, TimeUnit.DAYS)
             .setInitialDelay(initialDelay, TimeUnit.MILLISECONDS)
@@ -286,7 +321,7 @@ class ReminderWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, param
 }
 
 // ============================================================
-// ACTIVITY + UI
+// ACTIVITY
 // ============================================================
 class MainActivity : ComponentActivity() {
     private val vm: HabitViewModel by viewModels()
@@ -294,7 +329,16 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            MaterialTheme(colorScheme = lightColorScheme(primary = Color(0xFF4CAF50))) {
+            val mode by vm.themeMode
+            val dark = when (mode) {
+                ThemeMode.DARK -> true
+                ThemeMode.LIGHT -> false
+                ThemeMode.SYSTEM -> isSystemInDarkTheme()
+            }
+            MaterialTheme(
+                colorScheme = if (dark) darkColorScheme(primary = Color(0xFF66BB6A))
+                else lightColorScheme(primary = Color(0xFF4CAF50))
+            ) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     val launcher = rememberLauncherForActivityResult(
                         ActivityResultContracts.RequestPermission()
@@ -309,7 +353,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-enum class Screen { MAIN, YEAR, ADD }
+enum class Screen { MAIN, YEAR, ADD, SETTINGS }
 
 @Composable
 fun AppRoot(vm: HabitViewModel) {
@@ -321,15 +365,20 @@ fun AppRoot(vm: HabitViewModel) {
             vm,
             onAdd = { editing = null; screen = Screen.ADD },
             onYear = { screen = Screen.YEAR },
+            onSettings = { screen = Screen.SETTINGS },
             onEdit = { editing = it; screen = Screen.ADD },
             onExport = { shareCsv(context, vm.exportCsv()) }
         )
         Screen.YEAR -> YearScreen(vm, onBack = { screen = Screen.MAIN })
+        Screen.SETTINGS -> SettingsScreen(vm, onBack = { screen = Screen.MAIN })
         Screen.ADD -> AddEditScreen(
             editing,
-            onSave = { n, g, d ->
-                if (editing == null) vm.addHabit(n, g, d)
-                else vm.updateHabit(editing!!.copy(name = n, goalPerYear = g, reminderDay = d))
+            onSave = { n, g, d, hr, color ->
+                if (editing == null) vm.addHabit(n, g, d, hr, color)
+                else vm.updateHabit(editing!!.copy(
+                    name = n, goalPerYear = g, reminderDay = d,
+                    reminderHour = hr, colorValue = color
+                ))
                 screen = Screen.MAIN
             },
             onCancel = { screen = Screen.MAIN }
@@ -337,16 +386,23 @@ fun AppRoot(vm: HabitViewModel) {
     }
 }
 
+// ============================================================
+// ГЛАВНЫЙ ЭКРАН
+// ============================================================
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MainScreen(
     vm: HabitViewModel, onAdd: () -> Unit, onYear: () -> Unit,
-    onEdit: (Habit) -> Unit, onExport: () -> Unit
+    onSettings: () -> Unit, onEdit: (Habit) -> Unit, onExport: () -> Unit
 ) {
     val habits by vm.habits
     val year by vm.viewYear
     val month by vm.viewMonth
     var expandedId by remember { mutableStateOf<String?>(null) }
+
+    val doneCount = habits.count { it.isDoneIn(year, month) }
+    val total = habits.size
+    val percent = if (total > 0) doneCount * 100 / total else 0
 
     Scaffold(
         topBar = {
@@ -355,6 +411,7 @@ fun MainScreen(
                 actions = {
                     IconButton(onClick = onYear) { Icon(Icons.Default.CalendarMonth, "Сводка") }
                     IconButton(onClick = onExport) { Icon(Icons.Default.Share, "Экспорт") }
+                    IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, "Настройки") }
                 }
             )
         },
@@ -367,6 +424,8 @@ fun MainScreen(
         }
     ) { padding ->
         Column(Modifier.padding(padding).padding(16.dp).fillMaxSize()) {
+
+            // ---- Переключатель месяца ----
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -379,23 +438,70 @@ fun MainScreen(
                     fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 IconButton(onClick = { vm.nextMonth() }) { Icon(Icons.Default.ChevronRight, null) }
             }
+
+            // ---- Общий прогресс за месяц ----
+            if (total > 0) {
+                Spacer(Modifier.height(8.dp))
+                Card(
+                    Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant
+                    ),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Column(Modifier.padding(12.dp)) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Прогресс за месяц",
+                                fontWeight = FontWeight.Medium, fontSize = 14.sp)
+                            Text("$doneCount из $total ($percent%)",
+                                fontWeight = FontWeight.Bold, fontSize = 14.sp,
+                                color = when {
+                                    percent == 100 -> Color(0xFF4CAF50)
+                                    percent >= 50 -> Color(0xFFFF9800)
+                                    else -> Color(0xFFE53935)
+                                })
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        LinearProgressIndicator(
+                            progress = { percent / 100f },
+                            modifier = Modifier.fillMaxWidth().height(8.dp),
+                            color = when {
+                                percent == 100 -> Color(0xFF4CAF50)
+                                percent >= 50 -> Color(0xFFFF9800)
+                                else -> Color(0xFFE53935)
+                            }
+                        )
+                    }
+                }
+            }
+
             Spacer(Modifier.height(8.dp))
+
             if (habits.isEmpty()) {
                 Box(Modifier.fillMaxSize(), Alignment.Center) {
-                    Text("Нажмите «Задача», чтобы добавить", color = Color.Gray)
+                    Text("Нажмите «Задача», чтобы добавить",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             } else {
                 LazyColumn(Modifier.fillMaxSize()) {
                     items(habits) { h ->
-                        HabitCard(h, year, month, expandedId == h.id,
-                            onToggle = { expandedId = if (expandedId == h.id) null else h.id },
-                            onDateClick = { d ->
-                                // сюда придёт дата из календаря; комментарий запрашивается в диалоге
+                        HabitCard(
+                            habit = h,
+                            year = year,
+                            month = month,
+                            expanded = expandedId == h.id,
+                            onToggle = {
+                                expandedId = if (expandedId == h.id) null else h.id
                             },
                             onApplyComment = { d, c -> vm.toggleDate(h.id, d, c) },
                             onRemoveComment = { d -> vm.removeDate(h.id, d) },
                             onEdit = { onEdit(h) },
-                            onDelete = { vm.deleteHabit(h.id) })
+                            onDelete = { vm.deleteHabit(h.id) }
+                        )
                     }
                 }
             }
@@ -403,15 +509,13 @@ fun MainScreen(
     }
 }
 
-/**
- * Карточка задачи.
- * Внутри держит состояние диалога комментария для календаря.
- */
+// ============================================================
+// КАРТОЧКА ЗАДАЧИ
+// ============================================================
 @Composable
 fun HabitCard(
     habit: Habit, year: Int, month: Int, expanded: Boolean,
     onToggle: () -> Unit,
-    onDateClick: (LocalDate) -> Unit, // не используется, оставлен для совместимости
     onApplyComment: (LocalDate, String) -> Unit,
     onRemoveComment: (LocalDate) -> Unit,
     onEdit: () -> Unit, onDelete: () -> Unit
@@ -420,21 +524,22 @@ fun HabitCard(
     val isDone = doneDate != null
     val today = LocalDate.now()
     val comment = doneDate?.let { habit.commentFor(it) } ?: ""
+    val color = habitColor(habit.colorValue)
 
-    // Состояние диалога: null = закрыт, иначе дата, для которой открыт
     var dialogDate by remember { mutableStateOf<LocalDate?>(null) }
 
     Card(Modifier.fillMaxWidth().padding(vertical = 6.dp), RoundedCornerShape(12.dp)) {
         Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(12.dp).clip(CircleShape)
-                    .background(if (isDone) Color(0xFF4CAF50) else Color(0xFFE53935)))
+                Box(Modifier.size(14.dp).clip(CircleShape)
+                    .background(if (isDone) color else Color(0xFFE53935)))
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Text(habit.name, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
                     if (habit.goalPerYear > 0)
                         Text("Цель ${habit.goalPerYear} мес/год • выполнено ${habit.monthsDoneInYear(year)}",
-                            fontSize = 11.sp, color = Color.Gray)
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 IconButton(onClick = onToggle) {
                     Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null)
@@ -450,7 +555,7 @@ fun HabitCard(
                         if (comment.isNotBlank()) " — $comment" else ""
                 else "❌ Не выполнено в этом месяце",
                 fontSize = 14.sp,
-                color = if (isDone) Color(0xFF4CAF50) else Color(0xFFE53935),
+                color = if (isDone) color else Color(0xFFE53935),
                 fontWeight = FontWeight.Medium
             )
             if (expanded) {
@@ -462,41 +567,34 @@ fun HabitCard(
                     month = month,
                     selectedDay = doneDate?.dayOfMonth,
                     today = today,
-                    onDayClick = { day ->
-                        // Открываем диалог комментария для выбранного дня
-                        dialogDate = LocalDate.of(year, month, day)
-                    }
+                    habitColor = color,
+                    onDayClick = { day -> dialogDate = LocalDate.of(year, month, day) }
                 )
             }
         }
     }
 
-    // ---- Диалог комментария ----
     val d = dialogDate
     if (d != null) {
         val alreadyDone = habit.commentFor(d)
         val isThisMonth = d.year == year && d.monthValue == month
         val existingThisMonth = isThisMonth && doneDate != null
-
         var text by remember(d) {
-            mutableStateOf(
-                if (existingThisMonth && d == doneDate) alreadyDone else ""
-            )
+            mutableStateOf(if (existingThisMonth && d == doneDate) alreadyDone else "")
         }
 
         AlertDialog(
             onDismissRequest = { dialogDate = null },
             title = {
-                Text(
-                    "Комментарий к ${d.dayOfMonth} ${monthNameGen(d.monthValue)}",
-                    fontSize = 16.sp
-                )
+                Text("Комментарий к ${d.dayOfMonth} ${monthNameGen(d.monthValue)}",
+                    fontSize = 16.sp)
             },
             text = {
                 Column {
                     if (!isThisMonth) {
-                        Text("Выбран день другого месяца — отметьте его через календарь этого месяца.",
-                            fontSize = 12.sp, color = Color.Gray)
+                        Text("Выбран день другого месяца.",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
                     } else {
                         OutlinedTextField(
                             value = text,
@@ -507,24 +605,18 @@ fun HabitCard(
                         )
                         Spacer(Modifier.height(8.dp))
                         Text("Например: «оплатил 5000 ₽», «бегал 5 км»",
-                            fontSize = 11.sp, color = Color.Gray)
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             },
             confirmButton = {
                 if (isThisMonth) {
-                    if (existingThisMonth && d == doneDate) {
-                        // Уже отмечено — сохранить изменённый комментарий
-                        TextButton(onClick = {
-                            onApplyComment(d, text)
-                            dialogDate = null
-                        }) { Text("Сохранить") }
-                    } else {
-                        // Новый день — отметить (с комментарием)
-                        TextButton(onClick = {
-                            onApplyComment(d, text)
-                            dialogDate = null
-                        }) { Text("Отметить") }
+                    TextButton(onClick = {
+                        onApplyComment(d, text)
+                        dialogDate = null
+                    }) {
+                        Text(if (existingThisMonth && d == doneDate) "Сохранить" else "Отметить")
                     }
                 }
             },
@@ -548,9 +640,14 @@ fun monthNameGen(month: Int) = listOf(
     "июля","августа","сентября","октября","ноября","декабря"
 )[month - 1]
 
+// ============================================================
+// КАЛЕНДАРНАЯ СЕТКА (с цветом задачи)
+// ============================================================
 @Composable
-fun CalendarGrid(year: Int, month: Int, selectedDay: Int?,
-                 today: LocalDate, onDayClick: (Int) -> Unit) {
+fun CalendarGrid(
+    year: Int, month: Int, selectedDay: Int?,
+    today: LocalDate, habitColor: Color, onDayClick: (Int) -> Unit
+) {
     val ym = YearMonth.of(year, month)
     val daysInMonth = ym.lengthOfMonth()
     val firstDow = ym.atDay(1).dayOfWeek.value
@@ -563,7 +660,9 @@ fun CalendarGrid(year: Int, month: Int, selectedDay: Int?,
         Row(Modifier.fillMaxWidth()) {
             listOf("Пн","Вт","Ср","Чт","Пт","Сб","Вс").forEach { lbl ->
                 Text(lbl, Modifier.weight(1f), textAlign = TextAlign.Center,
-                    fontSize = 12.sp, color = Color.Gray, fontWeight = FontWeight.Medium)
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = FontWeight.Medium)
             }
         }
         Spacer(Modifier.height(6.dp))
@@ -579,12 +678,12 @@ fun CalendarGrid(year: Int, month: Int, selectedDay: Int?,
                             Box(
                                 Modifier.size(36.dp).clip(CircleShape)
                                     .background(when {
-                                        sel -> Color(0xFF4CAF50)
-                                        isToday -> Color(0xFFE8F5E9)
+                                        sel -> habitColor
+                                        isToday -> habitColor.copy(alpha = 0.15f)
                                         else -> Color.Transparent
                                     })
                                     .then(if (isToday && !sel)
-                                        Modifier.border(1.dp, Color(0xFF4CAF50), CircleShape)
+                                        Modifier.border(1.dp, habitColor, CircleShape)
                                     else Modifier)
                                     .clickable(enabled = !future) { onDayClick(day) },
                                 Alignment.Center
@@ -593,8 +692,8 @@ fun CalendarGrid(year: Int, month: Int, selectedDay: Int?,
                                     fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
                                     color = when {
                                         sel -> Color.White
-                                        future -> Color(0xFFBDBDBD)
-                                        else -> Color.Black
+                                        future -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                                        else -> MaterialTheme.colorScheme.onSurface
                                     })
                             }
                         }
@@ -605,12 +704,24 @@ fun CalendarGrid(year: Int, month: Int, selectedDay: Int?,
     }
 }
 
+// ============================================================
+// ЭКРАН ДОБАВЛЕНИЯ / ИЗМЕНЕНИЯ ЗАДАЧИ
+// ============================================================
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AddEditScreen(initial: Habit?, onSave: (String, Int, Int) -> Unit, onCancel: () -> Unit) {
+fun AddEditScreen(
+    initial: Habit?,
+    onSave: (String, Int, Int, Int, Int) -> Unit,
+    onCancel: () -> Unit
+) {
     var name by remember { mutableStateOf(initial?.name ?: "") }
     var goal by remember { mutableStateOf(initial?.goalPerYear ?: 0) }
     var remDay by remember { mutableStateOf(initial?.reminderDay ?: 0) }
+    var remHour by remember { mutableStateOf(initial?.reminderHour ?: 9) }
+    var colorValue by remember {
+        mutableStateOf(initial?.colorValue ?: HABIT_COLORS[0])
+    }
+
     Scaffold(topBar = {
         TopAppBar(
             title = { Text(if (initial == null) "Новая задача" else "Изменить") },
@@ -618,25 +729,124 @@ fun AddEditScreen(initial: Habit?, onSave: (String, Int, Int) -> Unit, onCancel:
                 IconButton(onClick = onCancel) { Icon(Icons.Default.Close, null) }
             })
     }) { p ->
-        Column(Modifier.padding(p).padding(16.dp).fillMaxSize()) {
+        Column(
+            Modifier.padding(p).padding(16.dp).fillMaxSize()
+                .verticalScroll(rememberScrollState())
+        ) {
             OutlinedTextField(name, { name = it }, label = { Text("Название задачи") },
                 modifier = Modifier.fillMaxWidth(), singleLine = true)
+
             Spacer(Modifier.height(16.dp))
+
+            // Цвет
+            Text("🎨 Цвет задачи", fontWeight = FontWeight.Medium)
+            Spacer(Modifier.height(8.dp))
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
+                HABIT_COLORS.forEach { c ->
+                    val selected = c == colorValue
+                    Box(
+                        Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(Color(c))
+                            .then(if (selected)
+                                Modifier.border(3.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
+                            else Modifier)
+                            .clickable { colorValue = c },
+                        Alignment.Center
+                    ) {
+                        if (selected) Icon(Icons.Default.Check, null,
+                            tint = Color.White, modifier = Modifier.size(20.dp))
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+
+            // Цель
             Text("🎯 Цель: месяцев в году", fontWeight = FontWeight.Medium)
-            Text(if (goal == 0) "Без цели" else "$goal из 12", color = Color.Gray)
-            Slider(goal.toFloat(), { goal = it.toInt() }, valueRange = 0f..12f, steps = 11)
+            Text(if (goal == 0) "Без цели" else "$goal из 12",
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Slider(goal.toFloat(), { goal = it.toInt() },
+                valueRange = 0f..12f, steps = 11)
+
             Spacer(Modifier.height(16.dp))
+
+            // Напоминание — день месяца
             Text("🔔 Напоминание: день месяца", fontWeight = FontWeight.Medium)
-            Text(if (remDay == 0) "Без напоминания" else "$remDay-го, 9:00", color = Color.Gray)
-            Slider(remDay.toFloat(), { remDay = it.toInt() }, valueRange = 0f..28f, steps = 27)
-            Spacer(Modifier.weight(1f))
-            Button({ onSave(name, goal, remDay) },
+            Text(if (remDay == 0) "Без напоминания" else "$remDay-го числа",
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Slider(remDay.toFloat(), { remDay = it.toInt() },
+                valueRange = 0f..28f, steps = 27)
+
+            // Напоминание — час
+            if (remDay > 0) {
+                Spacer(Modifier.height(8.dp))
+                Text("⏰ Время напоминания", fontWeight = FontWeight.Medium)
+                Text(String.format("%02d:00", remHour),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 16.sp)
+                Slider(remHour.toFloat(), { remHour = it.toInt() },
+                    valueRange = 0f..23f, steps = 22)
+            }
+
+            Spacer(Modifier.height(24.dp))
+            Button(
+                onClick = { onSave(name, goal, remDay, remHour, colorValue) },
                 enabled = name.isNotBlank(),
-                modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Сохранить") }
+                modifier = Modifier.fillMaxWidth().height(52.dp)
+            ) { Text("Сохранить") }
+            Spacer(Modifier.height(16.dp))
         }
     }
 }
 
+// ============================================================
+// ЭКРАН НАСТРОЕК (тема)
+// ============================================================
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(vm: HabitViewModel, onBack: () -> Unit) {
+    val mode by vm.themeMode
+    Scaffold(topBar = {
+        TopAppBar(
+            title = { Text("Настройки") },
+            navigationIcon = {
+                IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) }
+            })
+    }) { p ->
+        Column(Modifier.padding(p).padding(16.dp).fillMaxSize()) {
+            Text("🌙 Тема оформления", fontWeight = FontWeight.Medium, fontSize = 16.sp)
+            Spacer(Modifier.height(8.dp))
+            ThemeMode.values().forEach { m ->
+                Row(
+                    Modifier.fillMaxWidth()
+                        .clickable { vm.setTheme(m) }
+                        .padding(vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RadioButton(selected = mode == m, onClick = { vm.setTheme(m) })
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        when (m) {
+                            ThemeMode.LIGHT -> "Светлая"
+                            ThemeMode.DARK -> "Тёмная"
+                            ThemeMode.SYSTEM -> "Как в системе"
+                        },
+                        fontSize = 16.sp
+                    )
+                }
+            }
+        }
+    }
+}
+
+// ============================================================
+// ГОДОВАЯ СВОДКА
+// ============================================================
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun YearScreen(vm: HabitViewModel, onBack: () -> Unit) {
@@ -647,61 +857,4 @@ fun YearScreen(vm: HabitViewModel, onBack: () -> Unit) {
             title = { Text("Сводка за $year") },
             navigationIcon = { IconButton(onBack) { Icon(Icons.Default.ArrowBack, null) } },
             actions = {
-                IconButton({ year-- }) { Icon(Icons.Default.ChevronLeft, null) }
-                IconButton({ year++ }) { Icon(Icons.Default.ChevronRight, null) }
-            })
-    }) { p ->
-        Column(Modifier.padding(p).padding(16.dp).fillMaxSize()) {
-            if (habits.isEmpty()) Box(Modifier.fillMaxSize(), Alignment.Center) {
-                Text("Нет задач", color = Color.Gray)
-            } else Row(Modifier.horizontalScroll(rememberScrollState())) {
-                Column {
-                    Row {
-                        Text("Задача", Modifier.width(140.dp), fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                        listOf("Я","Ф","М","А","М","И","И","А","С","О","Н","Д").forEach {
-                            Text(it, Modifier.width(28.dp), textAlign = TextAlign.Center,
-                                fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                        }
-                        Text("Итог", Modifier.width(60.dp), textAlign = TextAlign.Center,
-                            fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                    }
-                    HorizontalDivider(Modifier.padding(vertical = 6.dp))
-                    habits.forEach { h ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(h.name, Modifier.width(140.dp), fontSize = 13.sp, maxLines = 2)
-                            (1..12).forEach { m ->
-                                val done = h.isDoneIn(year, m)
-                                Box(Modifier.width(28.dp).height(32.dp), Alignment.Center) {
-                                    Text(if (done) "✓" else "·",
-                                        color = if (done) Color(0xFF4CAF50) else Color(0xFFBDBDBD),
-                                        fontWeight = if (done) FontWeight.Bold else FontWeight.Normal,
-                                        fontSize = 16.sp)
-                                }
-                            }
-                            val dc = h.monthsDoneInYear(year)
-                            val ok = h.goalPerYear > 0 && dc >= h.goalPerYear
-                            Text("$dc/12", Modifier.width(60.dp), textAlign = TextAlign.Center,
-                                fontSize = 13.sp,
-                                color = when {
-                                    h.goalPerYear == 0 -> Color.Gray
-                                    ok -> Color(0xFF4CAF50)
-                                    else -> Color(0xFFFFA000)
-                                },
-                                fontWeight = FontWeight.Medium)
-                        }
-                        HorizontalDivider(Modifier.padding(vertical = 4.dp))
-                    }
-                }
-            }
-        }
-    }
-}
-
-fun shareCsv(context: Context, csv: String) {
-    val i = Intent(Intent.ACTION_SEND).apply {
-        type = "text/plain"
-        putExtra(Intent.EXTRA_SUBJECT, "Экспорт задач")
-        putExtra(Intent.EXTRA_TEXT, csv)
-    }
-    context.startActivity(Intent.createChooser(i, "Поделиться CSV"))
-}
+                IconButton({
