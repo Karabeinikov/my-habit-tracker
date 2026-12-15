@@ -543,20 +543,20 @@ class HabitViewModel(app: android.app.Application) : AndroidViewModel(app) {
             canvas.drawLine(40f, y, 575f, y, paint)
             y += 22f
 
-            habits.value.forEach { h ->
-                val name = if (h.name.length > 24) h.name.take(24) + "…" else h.name
-                canvas.drawText(name, 40f, y, paint)
-                (1..12).forEach { m ->
-                    val done = h.isDoneIn(year, m)
-                    val skipped = h.isSkippedIn(year, m)
-                    val mark = when { done -> "✓"; skipped -> "—"; else -> "·" }
-                    canvas.drawText(mark, 230f + (m - 1) * 28f, y, paint)
-                }
-                val dc = h.monthsDoneInYear(year)
-                canvas.drawText("$dc/12", 570f, y, paint)
-                y += 22f
-                if (y > 800f) break
-            }
+            for (h in habits.value) {
+    val name = if (h.name.length > 24) h.name.take(24) + "…" else h.name
+    canvas.drawText(name, 40f, y, paint)
+    (1..12).forEach { m ->
+        val done = h.isDoneIn(year, m)
+        val skipped = h.isSkippedIn(year, m)
+        val mark = when { done -> "✓"; skipped -> "—"; else -> "·" }
+        canvas.drawText(mark, 230f + (m - 1) * 28f, y, paint)
+    }
+    val dc = h.monthsDoneInYear(year)
+    canvas.drawText("$dc/12", 570f, y, paint)
+    y += 22f
+    if (y > 800f) break
+}
 
             doc.finishPage(page)
 
