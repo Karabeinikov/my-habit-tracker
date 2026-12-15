@@ -1,7 +1,6 @@
 package com.example.habittracker
 
 import android.Manifest
-import android.app.DatePickerDialog
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
@@ -9,10 +8,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.pdf.PdfDocument
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.util.Base64
@@ -67,9 +64,6 @@ import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
-// ============================================================
-// ЦВЕТА И КАТЕГОРИИ
-// ============================================================
 val HABIT_COLORS: List<Int> = listOf(
     0xFF4CAF50.toInt(), 0xFF2196F3.toInt(), 0xFFFF9800.toInt(), 0xFFE91E63.toInt(),
     0xFF9C27B0.toInt(), 0xFF00BCD4.toInt(), 0xFFFF5722.toInt(), 0xFF795548.toInt()
@@ -80,119 +74,94 @@ fun habitColor(c: Int) = Color(c)
 enum class SortMode { DEFAULT, ALPHA, UNDONE_FIRST, COLOR }
 enum class FilterMode { ALL, DONE, UNDONE }
 
-// ============================================================
-// МОДЕЛЬ
-// ============================================================
 data class Habit(
     val id: String,
     val name: String,
     val description: String = "",
     val category: String = "Без категории",
     val goalPerYear: Int = 0,
-    val reminderDays: List<Int> = emptyList(), // несколько дней в месяце
+    val reminderDays: List<Int> = emptyList(),
     val reminderHour: Int = 9,
-    val warnDaysBeforeEnd: Int = 0, // напомнить за N дней до конца месяца
+    val warnDaysBeforeEnd: Int = 0,
     val colorValue: Int = 0xFF4CAF50.toInt(),
     val comments: Map<String, String> = emptyMap(),
-    // Фото: "yyyy-MM" -> список путей к файлам
     val photos: Map<String, List<String>> = emptyMap(),
-    // Пропущенные месяцы: "yyyy-MM" -> причина (может быть пустой)
     val skippedMonths: Map<String, String> = emptyMap(),
     val createdAt: Long = System.currentTimeMillis()
 ) {
     fun completedDateIn(y: Int, m: Int): LocalDate? =
         comments.keys.map { LocalDate.parse(it) }.firstOrNull { it.year == y && it.monthValue == m }
-
     fun isDoneIn(y: Int, m: Int) = completedDateIn(y, m) != null
     fun isSkippedIn(y: Int, m: Int) = skippedMonths.containsKey(String.format("%04d-%02d", y, m))
     fun commentFor(d: LocalDate) = comments[d.toString()] ?: ""
     fun monthsDoneInYear(y: Int) = (1..12).count { isDoneIn(y, it) }
-
     fun photosForMonth(y: Int, m: Int): List<String> =
         photos[String.format("%04d-%02d", y, m)] ?: emptyList()
 }
 
-// ============================================================
-// НАСТРОЙКИ
-// ============================================================
 enum class ThemeMode { LIGHT, DARK, SYSTEM }
 
 class SettingsRepo(context: Context) {
     private val p = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
-
     fun loadTheme(): ThemeMode {
         val s = p.getString("theme", "LIGHT") ?: "LIGHT"
         return try { ThemeMode.valueOf(s) } catch (e: Exception) { ThemeMode.LIGHT }
     }
     fun saveTheme(m: ThemeMode) { p.edit().putString("theme", m.name).apply() }
-
     fun isSundayFirst(): Boolean = p.getBoolean("sundayFirst", false)
     fun setSundayFirst(v: Boolean) { p.edit().putBoolean("sundayFirst", v).apply() }
 }
 
-// ============================================================
-// РЕПОЗИТОРИЙ
-// ============================================================
 class HabitRepository(context: Context) {
     private val p = context.getSharedPreferences("habits", Context.MODE_PRIVATE)
     private val trashPrefs = context.getSharedPreferences("trash", Context.MODE_PRIVATE)
 
     fun loadHabits(): List<Habit> {
-        val raw = p.getString("data", "[]") ?: "[]"
-        val arr = JSONArray(raw)
+        val arr = JSONArray(p.getString("data", "[]") ?: "[]")
         return List(arr.length()) { i -> parseHabit(arr.getJSONObject(i)) }
     }
-
     fun saveHabits(habits: List<Habit>) {
-        val arr = JSONArray()
-        habits.forEach { arr.put(habitToJson(it)) }
+        val arr = JSONArray(); habits.forEach { arr.put(habitToJson(it)) }
         p.edit().putString("data", arr.toString()).apply()
     }
-
     fun loadTrash(): List<Habit> {
-        val raw = trashPrefs.getString("data", "[]") ?: "[]"
-        val arr = JSONArray(raw)
+        val arr = JSONArray(trashPrefs.getString("data", "[]") ?: "[]")
         return List(arr.length()) { i -> parseHabit(arr.getJSONObject(i)) }
     }
-
     fun saveTrash(habits: List<Habit>) {
-        val arr = JSONArray()
-        habits.forEach { arr.put(habitToJson(it)) }
+        val arr = JSONArray(); habits.forEach { arr.put(habitToJson(it)) }
         trashPrefs.edit().putString("data", arr.toString()).apply()
     }
 
     private fun parseHabit(o: JSONObject): Habit {
-        val commentsObj = o.optJSONObject("comments") ?: JSONObject()
+        val co = o.optJSONObject("comments") ?: JSONObject()
         val comments = mutableMapOf<String, String>()
-        commentsObj.keys().forEach { k -> comments[k] = commentsObj.getString(k) }
+        co.keys().forEach { k -> comments[k] = co.getString(k) }
 
-        val photosObj = o.optJSONObject("photos") ?: JSONObject()
+        val ph = o.optJSONObject("photos") ?: JSONObject()
         val photos = mutableMapOf<String, List<String>>()
-        photosObj.keys().forEach { k ->
-            val arr = photosObj.getJSONArray(k)
-            val list = List(arr.length()) { j -> arr.getString(j) }
-            photos[k] = list
+        ph.keys().forEach { k ->
+            val arr = ph.getJSONArray(k)
+            photos[k] = List(arr.length()) { j -> arr.getString(j) }
         }
 
-        val skippedObj = o.optJSONObject("skipped") ?: JSONObject()
+        val sk = o.optJSONObject("skipped") ?: JSONObject()
         val skipped = mutableMapOf<String, String>()
-        skippedObj.keys().forEach { k -> skipped[k] = skippedObj.getString(k) }
+        sk.keys().forEach { k -> skipped[k] = sk.getString(k) }
 
-        val remArr = o.optJSONArray("reminderDays")
-        val reminderDays = if (remArr != null) List(remArr.length()) { j -> remArr.getInt(j) } else emptyList()
+        val rd = o.optJSONArray("reminderDays")
+        val remDays = if (rd != null) List(rd.length()) { j -> rd.getInt(j) } else emptyList()
 
         return Habit(
-            id = o.getString("id"),
-            name = o.getString("name"),
+            id = o.getString("id"), name = o.getString("name"),
             description = o.optString("desc", ""),
             category = o.optString("cat", "Без категории"),
             goalPerYear = o.optInt("goal", 0),
-            reminderDays = reminderDays,
+            reminderDays = remDays,
             reminderHour = o.optInt("reminderHour", 9),
             warnDaysBeforeEnd = o.optInt("warnDays", 0),
             colorValue = o.optInt("color", 0xFF4CAF50.toInt()),
-            comments = comments,
-            photos = photos,
+            comments = comments, photos = photos,
             skippedMonths = skipped,
             createdAt = o.optLong("createdAt", System.currentTimeMillis())
         )
@@ -200,43 +169,27 @@ class HabitRepository(context: Context) {
 
     private fun habitToJson(h: Habit): JSONObject {
         val o = JSONObject()
-        o.put("id", h.id)
-        o.put("name", h.name)
-        o.put("desc", h.description)
-        o.put("cat", h.category)
-        o.put("goal", h.goalPerYear)
-        o.put("reminderHour", h.reminderHour)
-        o.put("warnDays", h.warnDaysBeforeEnd)
-        o.put("color", h.colorValue)
+        o.put("id", h.id); o.put("name", h.name)
+        o.put("desc", h.description); o.put("cat", h.category)
+        o.put("goal", h.goalPerYear); o.put("reminderHour", h.reminderHour)
+        o.put("warnDays", h.warnDaysBeforeEnd); o.put("color", h.colorValue)
         o.put("createdAt", h.createdAt)
-
-        val rd = JSONArray()
-        h.reminderDays.forEach { rd.put(it) }
+        val rd = JSONArray(); h.reminderDays.forEach { rd.put(it) }
         o.put("reminderDays", rd)
-
-        val co = JSONObject()
-        h.comments.forEach { (k, v) -> co.put(k, v) }
+        val co = JSONObject(); h.comments.forEach { (k, v) -> co.put(k, v) }
         o.put("comments", co)
-
         val ph = JSONObject()
-        h.photos.forEach { (month, list) ->
-            val arr = JSONArray()
-            list.forEach { arr.put(it) }
-            ph.put(month, arr)
+        h.photos.forEach { (m, list) ->
+            val arr = JSONArray(); list.forEach { arr.put(it) }
+            ph.put(m, arr)
         }
         o.put("photos", ph)
-
-        val sk = JSONObject()
-        h.skippedMonths.forEach { (k, v) -> sk.put(k, v) }
+        val sk = JSONObject(); h.skippedMonths.forEach { (k, v) -> sk.put(k, v) }
         o.put("skipped", sk)
-
         return o
     }
 }
 
-// ============================================================
-// VIEWMODEL
-// ============================================================
 class HabitViewModel(app: android.app.Application) : AndroidViewModel(app) {
     private val repo = HabitRepository(app)
     private val settings = SettingsRepo(app)
@@ -265,16 +218,11 @@ class HabitViewModel(app: android.app.Application) : AndroidViewModel(app) {
     fun addHabit(name: String, desc: String, cat: String, goal: Int,
                  remDays: List<Int>, remHour: Int, warn: Int, colorValue: Int) {
         if (name.isBlank()) return
-        val h = Habit(
-            id = UUID.randomUUID().toString(), name = name.trim(),
-            description = desc.trim(), category = cat,
-            goalPerYear = goal.coerceIn(0, 12),
-            reminderDays = remDays.filter { it in 1..28 }.distinct().sorted(),
-            reminderHour = remHour.coerceIn(0, 23),
-            warnDaysBeforeEnd = warn.coerceIn(0, 15),
-            colorValue = colorValue
+        habits.value = habits.value + Habit(
+            UUID.randomUUID().toString(), name.trim(), desc.trim(), cat,
+            goal.coerceIn(0, 12), remDays.filter { it in 1..28 }.distinct().sorted(),
+            remHour.coerceIn(0, 23), warn.coerceIn(0, 15), colorValue
         )
-        habits.value = habits.value + h
         persist(); rescheduleAllReminders(); updateWidget()
     }
 
@@ -288,8 +236,7 @@ class HabitViewModel(app: android.app.Application) : AndroidViewModel(app) {
         habits.value = habits.value.filter { it.id != id }
         trash.value = trash.value + h
         persist(); repo.saveTrash(trash.value)
-        ReminderScheduler.cancel(getApplication(), id)
-        updateWidget()
+        ReminderScheduler.cancel(getApplication(), id); updateWidget()
     }
 
     fun restoreFromTrash(id: String) {
@@ -332,7 +279,6 @@ class HabitViewModel(app: android.app.Application) : AndroidViewModel(app) {
         val key = String.format("%04d-%02d", year, month)
         habits.value = habits.value.map { h ->
             if (h.id != habitId) return@map h
-            // Снимаем отметку, если была
             val newComments = h.comments.filterKeys { s ->
                 val ld = LocalDate.parse(s)
                 !(ld.year == year && ld.monthValue == month)
@@ -378,7 +324,6 @@ class HabitViewModel(app: android.app.Application) : AndroidViewModel(app) {
         if (m < 1) { m = 12; y-- }
         viewYear.value = y; viewMonth.value = m
     }
-
     fun nextMonth() {
         var y = viewYear.value; var m = viewMonth.value + 1
         if (m > 12) { m = 1; y++ }
@@ -420,44 +365,47 @@ class HabitViewModel(app: android.app.Application) : AndroidViewModel(app) {
         return sb.toString()
     }
 
-    /** Экспорт JSON-бэкапа (с фото в Base64) */
     fun exportJson(): String {
         val root = JSONObject()
         root.put("version", 2)
         root.put("exportedAt", System.currentTimeMillis())
         val arr = JSONArray()
         habits.value.forEach { h ->
-            val o = JSONObject()
-            o.put("id", h.id); o.put("name", h.name)
-            o.put("desc", h.description); o.put("cat", h.category)
-            o.put("goal", h.goalPerYear); o.put("reminderHour", h.reminderHour)
-            o.put("warnDays", h.warnDaysBeforeEnd); o.put("color", h.colorValue)
-            o.put("createdAt", h.createdAt)
-            val rd = JSONArray(); h.reminderDays.forEach { rd.put(it) }
-            o.put("reminderDays", rd)
-            val co = JSONObject(); h.comments.forEach { (k, v) -> co.put(k, v) }
-            o.put("comments", co)
-            val sk = JSONObject(); h.skippedMonths.forEach { (k, v) -> sk.put(k, v) }
-            o.put("skipped", sk)
-            val ph = JSONObject()
-            h.photos.forEach { (month, list) ->
-                val arrB64 = JSONArray()
-                list.forEach { path ->
-                    try {
-                        val bytes = File(path).readBytes()
-                        arrB64.put(Base64.encodeToString(bytes, Base64.NO_WRAP))
-                    } catch (e: Exception) {}
-                }
-                ph.put(month, arrB64)
-            }
-            o.put("photos", ph)
+            val o = habitToJsonExport(h)
             arr.put(o)
         }
         root.put("habits", arr)
         return root.toString(2)
     }
 
-    /** Импорт JSON-бэкапа. Возвращает количество загруженных задач или -1 при ошибке */
+    private fun habitToJsonExport(h: Habit): JSONObject {
+        val o = JSONObject()
+        o.put("id", h.id); o.put("name", h.name)
+        o.put("desc", h.description); o.put("cat", h.category)
+        o.put("goal", h.goalPerYear); o.put("reminderHour", h.reminderHour)
+        o.put("warnDays", h.warnDaysBeforeEnd); o.put("color", h.colorValue)
+        o.put("createdAt", h.createdAt)
+        val rd = JSONArray(); h.reminderDays.forEach { rd.put(it) }
+        o.put("reminderDays", rd)
+        val co = JSONObject(); h.comments.forEach { (k, v) -> co.put(k, v) }
+        o.put("comments", co)
+        val sk = JSONObject(); h.skippedMonths.forEach { (k, v) -> sk.put(k, v) }
+        o.put("skipped", sk)
+        val ph = JSONObject()
+        h.photos.forEach { (month, list) ->
+            val arrB64 = JSONArray()
+            list.forEach { path ->
+                try {
+                    val bytes = File(path).readBytes()
+                    arrB64.put(Base64.encodeToString(bytes, Base64.NO_WRAP))
+                } catch (e: Exception) {}
+            }
+            ph.put(month, arrB64)
+        }
+        o.put("photos", ph)
+        return o
+    }
+
     fun importJson(json: String): Int {
         return try {
             val root = JSONObject(json)
@@ -468,25 +416,24 @@ class HabitViewModel(app: android.app.Application) : AndroidViewModel(app) {
 
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
-                val commentsObj = o.optJSONObject("comments") ?: JSONObject()
+                val co = o.optJSONObject("comments") ?: JSONObject()
                 val comments = mutableMapOf<String, String>()
-                commentsObj.keys().forEach { k -> comments[k] = commentsObj.getString(k) }
+                co.keys().forEach { k -> comments[k] = co.getString(k) }
 
-                val skippedObj = o.optJSONObject("skipped") ?: JSONObject()
+                val sk = o.optJSONObject("skipped") ?: JSONObject()
                 val skipped = mutableMapOf<String, String>()
-                skippedObj.keys().forEach { k -> skipped[k] = skippedObj.getString(k) }
+                sk.keys().forEach { k -> skipped[k] = sk.getString(k) }
 
-                val remArr = o.optJSONArray("reminderDays")
-                val remDays = if (remArr != null) List(remArr.length()) { j -> remArr.getInt(j) } else emptyList()
+                val rd = o.optJSONArray("reminderDays")
+                val remDays = if (rd != null) List(rd.length()) { j -> rd.getInt(j) } else emptyList()
 
-                val photosObj = o.optJSONObject("photos") ?: JSONObject()
+                val ph = o.optJSONObject("photos") ?: JSONObject()
                 val photos = mutableMapOf<String, List<String>>()
-                photosObj.keys().forEach { month ->
-                    val arrB64 = photosObj.getJSONArray(month)
+                ph.keys().forEach { month ->
+                    val arrB64 = ph.getJSONArray(month)
                     val paths = mutableListOf<String>()
                     for (j in 0 until arrB64.length()) {
-                        val b64 = arrB64.getString(j)
-                        val bytes = Base64.decode(b64, Base64.NO_WRAP)
+                        val bytes = Base64.decode(arrB64.getString(j), Base64.NO_WRAP)
                         val f = File(photoDir, "imp_${System.currentTimeMillis()}_${i}_$j.jpg")
                         f.writeBytes(bytes)
                         paths.add(f.absolutePath)
@@ -509,7 +456,6 @@ class HabitViewModel(app: android.app.Application) : AndroidViewModel(app) {
                     createdAt = o.optLong("createdAt", System.currentTimeMillis())
                 ))
             }
-            // Добавляем к существующим (или можно заменить)
             habits.value = habits.value + newHabits
             persist(); rescheduleAllReminders(); updateWidget()
             newHabits.size
@@ -518,7 +464,6 @@ class HabitViewModel(app: android.app.Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Генерация PDF годовой сводки. Возвращает файл или null */
     fun exportPdf(year: Int): File? {
         return try {
             val doc = PdfDocument()
@@ -533,7 +478,6 @@ class HabitViewModel(app: android.app.Application) : AndroidViewModel(app) {
 
             var y = 90f
             val months = listOf("Янв","Фев","Мар","Апр","Май","Июн","Июл","Авг","Сен","Окт","Ноя","Дек")
-            // Шапка
             canvas.drawText("Задача", 40f, y, paint)
             months.forEachIndexed { idx, m ->
                 canvas.drawText(m, 230f + idx * 28f, y, small)
@@ -544,19 +488,19 @@ class HabitViewModel(app: android.app.Application) : AndroidViewModel(app) {
             y += 22f
 
             for (h in habits.value) {
-    val name = if (h.name.length > 24) h.name.take(24) + "…" else h.name
-    canvas.drawText(name, 40f, y, paint)
-    (1..12).forEach { m ->
-        val done = h.isDoneIn(year, m)
-        val skipped = h.isSkippedIn(year, m)
-        val mark = when { done -> "✓"; skipped -> "—"; else -> "·" }
-        canvas.drawText(mark, 230f + (m - 1) * 28f, y, paint)
-    }
-    val dc = h.monthsDoneInYear(year)
-    canvas.drawText("$dc/12", 570f, y, paint)
-    y += 22f
-    if (y > 800f) break
-}
+                val name = if (h.name.length > 24) h.name.take(24) + "…" else h.name
+                canvas.drawText(name, 40f, y, paint)
+                (1..12).forEach { m ->
+                    val done = h.isDoneIn(year, m)
+                    val skipped = h.isSkippedIn(year, m)
+                    val mark = when { done -> "✓"; skipped -> "—"; else -> "·" }
+                    canvas.drawText(mark, 230f + (m - 1) * 28f, y, paint)
+                }
+                val dc = h.monthsDoneInYear(year)
+                canvas.drawText("$dc/12", 570f, y, paint)
+                y += 22f
+                if (y > 800f) break
+            }
 
             doc.finishPage(page)
 
@@ -585,15 +529,10 @@ class HabitViewModel(app: android.app.Application) : AndroidViewModel(app) {
     private fun persist() = repo.saveHabits(habits.value)
 }
 
-// ============================================================
-// НАПОМИНАНИЯ
-// ============================================================
 object ReminderScheduler {
     fun schedule(app: android.app.Application, habit: Habit) {
         cancel(app, habit.id)
         if (habit.reminderDays.isEmpty()) return
-
-        // Планируем на ближайший из дней
         val now = LocalDate.now()
         val candidates = mutableListOf<LocalDate>()
         habit.reminderDays.forEach { day ->
@@ -602,25 +541,15 @@ object ReminderScheduler {
             candidates.add(next)
         }
         val nextDate = candidates.minOrNull() ?: return
-        val delayDays = ChronoUnit.DAYS.between(now, nextDate)
-        val delay = TimeUnit.DAYS.toMillis(delayDays) +
+        val delay = TimeUnit.DAYS.toMillis(ChronoUnit.DAYS.between(now, nextDate)) +
                 TimeUnit.HOURS.toMillis(habit.reminderHour.toLong())
-
-        val data = workDataOf(
-            "habit_id" to habit.id,
-            "habit_name" to habit.name,
-            "is_warning" to false
-        )
+        val data = workDataOf("habit_id" to habit.id, "habit_name" to habit.name, "is_warning" to false)
         val req = PeriodicWorkRequestBuilder<ReminderWorker>(31, TimeUnit.DAYS)
-            .setInitialDelay(delay, TimeUnit.MILLISECONDS)
-            .setInputData(data)
+            .setInitialDelay(delay, TimeUnit.MILLISECONDS).setInputData(data)
             .addTag("habit_${habit.id}").build()
-
         WorkManager.getInstance(app).enqueueUniquePeriodicWork(
-            "reminder_${habit.id}", ExistingPeriodicWorkPolicy.CANCEL_AND_REENQUEUE, req
-        )
+            "reminder_${habit.id}", ExistingPeriodicWorkPolicy.CANCEL_AND_REENQUEUE, req)
 
-        // Если включено предупреждение за N дней до конца месяца
         if (habit.warnDaysBeforeEnd > 0) {
             val lastDay = YearMonth.of(now.year, now.monthValue).lengthOfMonth()
             val warnDay = (lastDay - habit.warnDaysBeforeEnd).coerceAtLeast(1)
@@ -628,18 +557,12 @@ object ReminderScheduler {
             if (!warnDate.isAfter(now)) warnDate = warnDate.plusMonths(1)
             val wDelay = TimeUnit.DAYS.toMillis(ChronoUnit.DAYS.between(now, warnDate)) +
                     TimeUnit.HOURS.toMillis(10)
-            val wData = workDataOf(
-                "habit_id" to habit.id,
-                "habit_name" to habit.name,
-                "is_warning" to true
-            )
+            val wData = workDataOf("habit_id" to habit.id, "habit_name" to habit.name, "is_warning" to true)
             val wReq = PeriodicWorkRequestBuilder<ReminderWorker>(31, TimeUnit.DAYS)
-                .setInitialDelay(wDelay, TimeUnit.MILLISECONDS)
-                .setInputData(wData)
+                .setInitialDelay(wDelay, TimeUnit.MILLISECONDS).setInputData(wData)
                 .addTag("warn_${habit.id}").build()
             WorkManager.getInstance(app).enqueueUniquePeriodicWork(
-                "warn_${habit.id}", ExistingPeriodicWorkPolicy.CANCEL_AND_REENQUEUE, wReq
-            )
+                "warn_${habit.id}", ExistingPeriodicWorkPolicy.CANCEL_AND_REENQUEUE, wReq)
         }
     }
 
@@ -654,11 +577,9 @@ class ReminderWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, param
         val name = inputData.getString("habit_name") ?: "Задача"
         val id = inputData.getString("habit_id") ?: "0"
         val isWarn = inputData.getBoolean("is_warning", false)
-        createChannel()
-        sendNotification(name, id, isWarn)
+        createChannel(); sendNotification(name, id, isWarn)
         return Result.success()
     }
-
     private fun createChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val nm = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -667,7 +588,6 @@ class ReminderWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, param
             )
         }
     }
-
     private fun sendNotification(name: String, id: String, isWarn: Boolean) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(applicationContext, Manifest.permission.POST_NOTIFICATIONS)
@@ -677,24 +597,16 @@ class ReminderWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, param
         val body = if (isWarn) "Задача ещё не выполнена: $name" else "Пора выполнить: $name"
         val n = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_popup_reminder)
-            .setContentTitle(title)
-            .setContentText(body)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setAutoCancel(true)
-            .build()
+            .setContentTitle(title).setContentText(body)
+            .setPriority(NotificationCompat.PRIORITY_HIGH).setAutoCancel(true).build()
         NotificationManagerCompat.from(applicationContext)
             .notify((id + if (isWarn) "_warn" else "").hashCode(), n)
     }
-
     companion object { const val CHANNEL_ID = "habit_reminders" }
 }
 
-// ============================================================
-// ACTIVITY
-// ============================================================
 class MainActivity : ComponentActivity() {
     private val vm: HabitViewModel by viewModels()
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
@@ -712,9 +624,7 @@ class MainActivity : ComponentActivity() {
                     val launcher = rememberLauncherForActivityResult(
                         ActivityResultContracts.RequestPermission()
                     ) {}
-                    LaunchedEffect(Unit) {
-                        launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    }
+                    LaunchedEffect(Unit) { launcher.launch(Manifest.permission.POST_NOTIFICATIONS) }
                 }
                 AppRoot(vm)
             }
@@ -736,12 +646,10 @@ fun AppRoot(vm: HabitViewModel) {
             onSettings = { screen = Screen.SETTINGS },
             onEdit = { editing = it; screen = Screen.ADD },
             onExport = { shareText(ctx, "Экспорт задач", vm.exportCsv()) },
-            onExportJson = { shareText(ctx, "Бэкап задач", vm.exportJson()) },
-            onImportJson = { screen = Screen.SETTINGS }
+            onExportJson = { shareText(ctx, "Бэкап задач", vm.exportJson()) }
         )
         Screen.YEAR -> YearScreen(vm) { screen = Screen.MAIN }
-        Screen.SETTINGS -> SettingsScreen(vm, onBack = { screen = Screen.MAIN },
-            onTrash = { screen = Screen.TRASH })
+        Screen.SETTINGS -> SettingsScreen(vm, onBack = { screen = Screen.MAIN }, onTrash = { screen = Screen.TRASH })
         Screen.TRASH -> TrashScreen(vm) { screen = Screen.SETTINGS }
         Screen.ADD -> AddEditScreen(editing,
             onSave = { name, desc, cat, goal, days, hr, warn, color ->
@@ -762,15 +670,14 @@ fun AppRoot(vm: HabitViewModel) {
 @Composable
 fun MainScreen(vm: HabitViewModel, onAdd: () -> Unit, onYear: () -> Unit,
                onSettings: () -> Unit, onEdit: (Habit) -> Unit,
-               onExport: () -> Unit, onExportJson: () -> Unit, onImportJson: () -> Unit) {
-    val habits by vm.habits
-    val trash by vm.trash
+               onExport: () -> Unit, onExportJson: () -> Unit) {
     val year by vm.viewYear
     val month by vm.viewMonth
     val searchQ by vm.searchQuery
     val filter by vm.filterMode
     val sort by vm.sortMode
     val cat by vm.filterCategory
+    val habits by vm.habits
     var expandedId by remember { mutableStateOf<String?>(null) }
     var showFilters by remember { mutableStateOf(false) }
 
@@ -780,17 +687,14 @@ fun MainScreen(vm: HabitViewModel, onAdd: () -> Unit, onYear: () -> Unit,
     val pct = if (total > 0) done * 100 / total else 0
     val ctx = LocalContext.current
 
-    // Восстановление из файла бэкапа
     val pickJson = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
             try {
                 val json = ctx.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: ""
                 val n = vm.importJson(json)
-                if (n >= 0) {
-                    android.widget.Toast.makeText(ctx, "Импортировано: $n", android.widget.Toast.LENGTH_LONG).show()
-                } else {
-                    android.widget.Toast.makeText(ctx, "Ошибка импорта", android.widget.Toast.LENGTH_LONG).show()
-                }
+                android.widget.Toast.makeText(ctx,
+                    if (n >= 0) "Импортировано: $n" else "Ошибка импорта",
+                    android.widget.Toast.LENGTH_LONG).show()
             } catch (e: Exception) {
                 android.widget.Toast.makeText(ctx, "Ошибка: ${e.message}", android.widget.Toast.LENGTH_LONG).show()
             }
@@ -799,31 +703,22 @@ fun MainScreen(vm: HabitViewModel, onAdd: () -> Unit, onYear: () -> Unit,
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("Трекер задач") },
-                actions = {
-                    IconButton(onClick = onYear) { Icon(Icons.Default.CalendarMonth, "Сводка") }
-                    IconButton(onClick = onExport) { Icon(Icons.Default.Share, "Экспорт CSV") }
-                    IconButton(onClick = onExportJson) { Icon(Icons.Default.Backup, "Экспорт JSON") }
-                    IconButton(onClick = { pickJson.launch("*/*") }) { Icon(Icons.Default.Restore, "Импорт JSON") }
-                    IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, "Настройки") }
-                }
-            )
+            TopAppBar(title = { Text("Трекер задач") }, actions = {
+                IconButton(onClick = onYear) { Icon(Icons.Default.CalendarMonth, "Сводка") }
+                IconButton(onClick = onExport) { Icon(Icons.Default.Share, "Экспорт CSV") }
+                IconButton(onClick = onExportJson) { Icon(Icons.Default.Backup, "Экспорт JSON") }
+                IconButton(onClick = { pickJson.launch("*/*") }) { Icon(Icons.Default.Restore, "Импорт JSON") }
+                IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, "Настройки") }
+            })
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = onAdd,
-                icon = { Icon(Icons.Default.Add, null) },
-                text = { Text("Задача") }
-            )
+            ExtendedFloatingActionButton(onClick = onAdd,
+                icon = { Icon(Icons.Default.Add, null) }, text = { Text("Задача") })
         }
     ) { pad ->
         Column(Modifier.padding(pad).padding(16.dp).fillMaxSize()) {
-
-            // Поиск
             OutlinedTextField(
-                value = searchQ,
-                onValueChange = { vm.searchQuery.value = it },
+                value = searchQ, onValueChange = { vm.searchQuery.value = it },
                 placeholder = { Text("Поиск...") },
                 leadingIcon = { Icon(Icons.Default.Search, null) },
                 trailingIcon = {
@@ -831,20 +726,14 @@ fun MainScreen(vm: HabitViewModel, onAdd: () -> Unit, onYear: () -> Unit,
                         Icon(Icons.Default.Clear, null)
                     }
                 },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true
+                modifier = Modifier.fillMaxWidth(), singleLine = true
             )
-
             Spacer(Modifier.height(6.dp))
 
-            // Кнопка фильтров
             Row(verticalAlignment = Alignment.CenterVertically) {
-                FilterChip(
-                    selected = showFilters,
-                    onClick = { showFilters = !showFilters },
+                FilterChip(selected = showFilters, onClick = { showFilters = !showFilters },
                     label = { Text("Фильтры") },
-                    leadingIcon = { Icon(Icons.Default.FilterList, null, Modifier.size(16.dp)) }
-                )
+                    leadingIcon = { Icon(Icons.Default.FilterList, null, Modifier.size(16.dp)) })
                 Spacer(Modifier.width(8.dp))
                 if (filter != FilterMode.ALL) {
                     AssistChip(onClick = { vm.filterMode.value = FilterMode.ALL },
@@ -862,59 +751,40 @@ fun MainScreen(vm: HabitViewModel, onAdd: () -> Unit, onYear: () -> Unit,
 
             if (showFilters) {
                 Spacer(Modifier.height(6.dp))
-                // Фильтр по статусу
                 Row(Modifier.horizontalScroll(rememberScrollState())) {
                     listOf(FilterMode.ALL to "Все", FilterMode.DONE to "Выполненные", FilterMode.UNDONE to "Невыполненные")
                         .forEach { (m, title) ->
-                            FilterChip(
-                                selected = filter == m,
-                                onClick = { vm.filterMode.value = m },
-                                label = { Text(title) },
-                                modifier = Modifier.padding(end = 6.dp)
-                            )
+                            FilterChip(selected = filter == m, onClick = { vm.filterMode.value = m },
+                                label = { Text(title) }, modifier = Modifier.padding(end = 6.dp))
                         }
                 }
                 Spacer(Modifier.height(4.dp))
-                // Фильтр по категории
                 Row(Modifier.horizontalScroll(rememberScrollState())) {
                     (listOf("Все") + CATEGORIES).forEach { c ->
-                        FilterChip(
-                            selected = cat == c,
-                            onClick = { vm.filterCategory.value = c },
-                            label = { Text(c) },
-                            modifier = Modifier.padding(end = 6.dp)
-                        )
+                        FilterChip(selected = cat == c, onClick = { vm.filterCategory.value = c },
+                            label = { Text(c) }, modifier = Modifier.padding(end = 6.dp))
                     }
                 }
                 Spacer(Modifier.height(4.dp))
-                // Сортировка
                 Row(Modifier.horizontalScroll(rememberScrollState())) {
                     listOf(SortMode.DEFAULT to "По умолчанию", SortMode.ALPHA to "А–Я",
                         SortMode.UNDONE_FIRST to "Сначала невыполненные", SortMode.COLOR to "По цвету")
                         .forEach { (s, title) ->
-                            FilterChip(
-                                selected = sort == s,
-                                onClick = { vm.sortMode.value = s },
-                                label = { Text(title) },
-                                modifier = Modifier.padding(end = 6.dp)
-                            )
+                            FilterChip(selected = sort == s, onClick = { vm.sortMode.value = s },
+                                label = { Text(title) }, modifier = Modifier.padding(end = 6.dp))
                         }
                 }
             }
 
             Spacer(Modifier.height(8.dp))
 
-            // Переключатель месяца
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                 IconButton(onClick = { vm.prevMonth() }) { Icon(Icons.Default.ChevronLeft, null) }
-                val mn = LocalDate.of(year, month, 1).month
-                    .getDisplayName(TextStyle.FULL_STANDALONE, Locale("ru"))
-                Text("${mn.replaceFirstChar { it.uppercase() }} $year",
-                    fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                val mn = LocalDate.of(year, month, 1).month.getDisplayName(TextStyle.FULL_STANDALONE, Locale("ru"))
+                Text("${mn.replaceFirstChar { it.uppercase() }} $year", fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 IconButton(onClick = { vm.nextMonth() }) { Icon(Icons.Default.ChevronRight, null) }
             }
 
-            // Общий прогресс
             if (total > 0) {
                 Spacer(Modifier.height(6.dp))
                 Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp),
@@ -937,11 +807,8 @@ fun MainScreen(vm: HabitViewModel, onAdd: () -> Unit, onYear: () -> Unit,
 
             if (visible.isEmpty()) {
                 Box(Modifier.fillMaxSize(), Alignment.Center) {
-                    Text(
-                        if (habits.isEmpty()) "Нажмите «Задача», чтобы добавить"
-                        else "Ничего не найдено",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Text(if (habits.isEmpty()) "Нажмите «Задача», чтобы добавить" else "Ничего не найдено",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             } else {
                 LazyColumn(Modifier.fillMaxSize()) {
@@ -988,11 +855,25 @@ fun HabitCard(
     val ctx = LocalContext.current
 
     var tempPhotoPath by remember { mutableStateOf<String?>(null) }
+
     val takePictureLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.TakePicture()
     ) { success ->
-        if (success && tempPhotoPath != null) {
-            onAddPhoto(tempPhotoPath!!)
+        val path = tempPhotoPath
+        if (success && path != null) {
+            onAddPhoto(path)
+        } else if (path != null) {
+            File(path).delete()
+        }
+    }
+
+    val cameraPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val path = tempPhotoPath
+        if (granted && path != null) {
+            val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".fileprovider", File(path))
+            takePictureLauncher.launch(uri)
         }
     }
 
@@ -1000,11 +881,7 @@ fun HabitCard(
         Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(14.dp).clip(CircleShape).background(
-                    when {
-                        isDone -> color
-                        isSkipped -> Color(0xFF9E9E9E)
-                        else -> Color(0xFFE53935)
-                    }
+                    when { isDone -> color; isSkipped -> Color(0xFF9E9E9E); else -> Color(0xFFE53935) }
                 ))
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
@@ -1031,15 +908,10 @@ fun HabitCard(
                     else -> "❌ Не выполнено в этом месяце"
                 },
                 fontSize = 14.sp,
-                color = when {
-                    isDone -> color
-                    isSkipped -> Color(0xFF9E9E9E)
-                    else -> Color(0xFFE53935)
-                },
+                color = when { isDone -> color; isSkipped -> Color(0xFF9E9E9E); else -> Color(0xFFE53935) },
                 fontWeight = FontWeight.Medium
             )
 
-            // Категория
             if (habit.category != "Без категории") {
                 Spacer(Modifier.height(4.dp))
                 AssistChip(onClick = {}, label = { Text(habit.category, fontSize = 11.sp) })
@@ -1050,18 +922,21 @@ fun HabitCard(
                 CalendarGrid(year, month, doneDate?.dayOfMonth, today, color, sundayFirst) { day ->
                     dialogDate = LocalDate.of(year, month, day)
                 }
-
                 Spacer(Modifier.height(12.dp))
                 HorizontalDivider()
                 Spacer(Modifier.height(12.dp))
 
-                // Фото за месяц
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OutlinedButton(onClick = {
                         val path = createTempPhotoFile(ctx)
                         tempPhotoPath = path
-                        val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".fileprovider", File(path))
-                        takePictureLauncher.launch(uri)
+                        if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA)
+                            != PackageManager.PERMISSION_GRANTED) {
+                            cameraPermLauncher.launch(Manifest.permission.CAMERA)
+                        } else {
+                            val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".fileprovider", File(path))
+                            takePictureLauncher.launch(uri)
+                        }
                     }) {
                         Icon(Icons.Default.PhotoCamera, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
@@ -1093,8 +968,6 @@ fun HabitCard(
                 Spacer(Modifier.height(12.dp))
                 HorizontalDivider()
                 Spacer(Modifier.height(8.dp))
-
-                // Кнопки пропустить / отменить пропуск
                 if (isSkipped) {
                     TextButton(onClick = onUnskip) { Text("↩ Вернуть месяц") }
                 } else {
@@ -1106,7 +979,6 @@ fun HabitCard(
         }
     }
 
-    // Диалог просмотра фото
     if (photoViewer != null) {
         val bmp = remember(photoViewer) {
             try { BitmapFactory.decodeFile(photoViewer) } catch (e: Exception) { null }
@@ -1115,40 +987,32 @@ fun HabitCard(
             onDismissRequest = { photoViewer = null },
             confirmButton = {
                 Row {
-                    TextButton(onClick = {
-                        onRemovePhoto(photoViewer!!)
-                        photoViewer = null
-                    }) { Text("Удалить", color = Color(0xFFE53935)) }
+                    TextButton(onClick = { onRemovePhoto(photoViewer!!); photoViewer = null }) {
+                        Text("Удалить", color = Color(0xFFE53935))
+                    }
                     TextButton(onClick = { photoViewer = null }) { Text("Закрыть") }
                 }
             },
             title = { Text(habit.name, fontSize = 15.sp) },
             text = {
-                if (bmp != null) Image(
-                    bitmap = bmp.asImageBitmap(), contentDescription = null,
+                if (bmp != null) Image(bitmap = bmp.asImageBitmap(), contentDescription = null,
                     modifier = Modifier.fillMaxWidth().heightIn(max = 400.dp),
-                    contentScale = ContentScale.Fit
-                ) else Text("Не удалось загрузить")
+                    contentScale = ContentScale.Fit)
+                else Text("Не удалось загрузить")
             }
         )
     }
 
-    // Диалог пропуска
     if (skipDialog) {
         AlertDialog(
             onDismissRequest = { skipDialog = false },
             title = { Text("Пропустить месяц?") },
-            text = { Text("Задача не будет считаться невыполненной в этом месяце и не испортит статистику.") },
-            confirmButton = {
-                TextButton(onClick = { onSkip(); skipDialog = false }) { Text("Пропустить") }
-            },
-            dismissButton = {
-                TextButton(onClick = { skipDialog = false }) { Text("Отмена") }
-            }
+            text = { Text("Задача не будет считаться невыполненной в этом месяце.") },
+            confirmButton = { TextButton(onClick = { onSkip(); skipDialog = false }) { Text("Пропустить") } },
+            dismissButton = { TextButton(onClick = { skipDialog = false }) { Text("Отмена") } }
         )
     }
 
-    // Диалог комментария
     val d = dialogDate
     if (d != null) {
         val isThisMonth = d.year == year && d.monthValue == month
@@ -1162,12 +1026,8 @@ fun HabitCard(
             text = {
                 if (!isThisMonth) Text("Выбран день другого месяца.", fontSize = 12.sp)
                 else Column {
-                    OutlinedTextField(
-                        value = text,
-                        onValueChange = { text = it },
-                        label = { Text("Комментарий") },
-                        modifier = Modifier.fillMaxWidth(), maxLines = 4
-                    )
+                    OutlinedTextField(value = text, onValueChange = { text = it },
+                        label = { Text("Комментарий") }, modifier = Modifier.fillMaxWidth(), maxLines = 4)
                     Spacer(Modifier.height(8.dp))
                     Text("Например: «оплатил 5000 ₽»", fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1193,8 +1053,7 @@ fun HabitCard(
 fun createTempPhotoFile(ctx: Context): String {
     val dir = File(ctx.filesDir, "photos")
     if (!dir.exists()) dir.mkdirs()
-    val f = File(dir, "photo_${System.currentTimeMillis()}.jpg")
-    return f.absolutePath
+    return File(dir, "photo_${System.currentTimeMillis()}.jpg").absolutePath
 }
 
 fun monthNameGen(m: Int) = listOf(
@@ -1207,15 +1066,8 @@ fun CalendarGrid(year: Int, month: Int, selectedDay: Int?, today: LocalDate,
                  habitColor: Color, sundayFirst: Boolean, onDayClick: (Int) -> Unit) {
     val ym = YearMonth.of(year, month)
     val dim = ym.lengthOfMonth()
-    val firstIso = ym.atDay(1).dayOfWeek.value // 1=Пн .. 7=Вс
-
-    // Вычисляем, сколько пустых ячеек слева
-    val offset = if (sundayFirst) {
-        // Вс = 7 -> 0 пустых, Пн = 1 -> 1 пустая и т.д.
-        if (firstIso == 7) 0 else firstIso
-    } else {
-        firstIso - 1
-    }
+    val firstIso = ym.atDay(1).dayOfWeek.value
+    val offset = if (sundayFirst) { if (firstIso == 7) 0 else firstIso } else { firstIso - 1 }
 
     val labels = if (sundayFirst) listOf("Вс","Пн","Вт","Ср","Чт","Пт","Сб")
     else listOf("Пн","Вт","Ср","Чт","Пт","Сб","Вс")
@@ -1284,9 +1136,7 @@ fun AddEditScreen(
     var desc by remember { mutableStateOf(initial?.description ?: "") }
     var cat by remember { mutableStateOf(initial?.category ?: "Без категории") }
     var goal by remember { mutableStateOf(initial?.goalPerYear ?: 0) }
-    var remDaysText by remember {
-        mutableStateOf(initial?.reminderDays?.joinToString(",") ?: "")
-    }
+    var remDaysText by remember { mutableStateOf(initial?.reminderDays?.joinToString(",") ?: "") }
     var remHour by remember { mutableStateOf(initial?.reminderHour ?: 9) }
     var warnDays by remember { mutableStateOf(initial?.warnDaysBeforeEnd ?: 0) }
     var color by remember { mutableStateOf(initial?.colorValue ?: HABIT_COLORS[0]) }
@@ -1297,44 +1147,26 @@ fun AddEditScreen(
             navigationIcon = { IconButton(onClick = onCancel) { Icon(Icons.Default.Close, null) } })
     }) { pad ->
         Column(Modifier.padding(pad).padding(16.dp).fillMaxSize().verticalScroll(rememberScrollState())) {
-
             OutlinedTextField(value = name, onValueChange = { name = it },
-                label = { Text("Название задачи") },
-                modifier = Modifier.fillMaxWidth(), singleLine = true)
-
+                label = { Text("Название задачи") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
             Spacer(Modifier.height(12.dp))
-
             OutlinedTextField(value = desc, onValueChange = { desc = it },
-                label = { Text("Описание (необязательно)") },
-                modifier = Modifier.fillMaxWidth(), maxLines = 3)
-
+                label = { Text("Описание (необязательно)") }, modifier = Modifier.fillMaxWidth(), maxLines = 3)
             Spacer(Modifier.height(12.dp))
 
-            // Категория
-            ExposedDropdownMenuBox(
-                expanded = catMenu,
-                onExpandedChange = { catMenu = !catMenu }
-            ) {
-                OutlinedTextField(
-                    value = cat,
-                    onValueChange = {},
-                    readOnly = true,
+            ExposedDropdownMenuBox(expanded = catMenu, onExpandedChange = { catMenu = !catMenu }) {
+                OutlinedTextField(value = cat, onValueChange = {}, readOnly = true,
                     label = { Text("Категория") },
                     trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = catMenu) },
-                    modifier = Modifier.menuAnchor().fillMaxWidth()
-                )
+                    modifier = Modifier.menuAnchor().fillMaxWidth())
                 ExposedDropdownMenu(expanded = catMenu, onDismissRequest = { catMenu = false }) {
                     CATEGORIES.forEach { c ->
-                        DropdownMenuItem(
-                            text = { Text(c) },
-                            onClick = { cat = c; catMenu = false }
-                        )
+                        DropdownMenuItem(text = { Text(c) }, onClick = { cat = c; catMenu = false })
                     }
                 }
             }
 
             Spacer(Modifier.height(12.dp))
-
             Text("🎨 Цвет задачи", fontWeight = FontWeight.Medium)
             Spacer(Modifier.height(8.dp))
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly) {
@@ -1343,57 +1175,41 @@ fun AddEditScreen(
                     Box(Modifier.size(36.dp).clip(CircleShape).background(Color(c))
                         .then(if (sel) Modifier.border(3.dp, MaterialTheme.colorScheme.onSurface, CircleShape) else Modifier)
                         .clickable { color = c }, Alignment.Center) {
-                        if (sel) Icon(Icons.Default.Check, null, tint = Color.White,
-                            modifier = Modifier.size(20.dp))
+                        if (sel) Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(20.dp))
                     }
                 }
             }
 
             Spacer(Modifier.height(16.dp))
-
             Text("🎯 Цель: месяцев в году", fontWeight = FontWeight.Medium)
-            Text(if (goal == 0) "Без цели" else "$goal из 12",
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(if (goal == 0) "Без цели" else "$goal из 12", color = MaterialTheme.colorScheme.onSurfaceVariant)
             Slider(goal.toFloat(), { goal = it.toInt() }, valueRange = 0f..12f, steps = 11)
 
             Spacer(Modifier.height(12.dp))
-
-            // Дни напоминания (несколько через запятую)
             Text("🔔 Дни месяца для напоминания", fontWeight = FontWeight.Medium)
-            OutlinedTextField(
-                value = remDaysText,
-                onValueChange = { remDaysText = it },
-                placeholder = { Text("Например: 5, 25") },
-                modifier = Modifier.fillMaxWidth(), singleLine = true
-            )
+            OutlinedTextField(value = remDaysText, onValueChange = { remDaysText = it },
+                placeholder = { Text("Например: 5, 25") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
             Text("Через запятую, от 1 до 28. Пусто — без напоминания",
                 fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
-            val parsedDays = remDaysText.split(",").mapNotNull { it.trim().toIntOrNull() }
-                .filter { it in 1..28 }
-
+            val parsedDays = remDaysText.split(",").mapNotNull { it.trim().toIntOrNull() }.filter { it in 1..28 }
             if (parsedDays.isNotEmpty()) {
                 Spacer(Modifier.height(8.dp))
                 Text("⏰ Время напоминания", fontWeight = FontWeight.Medium)
-                Text(String.format("%02d:00", remHour),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 16.sp)
+                Text(String.format("%02d:00", remHour), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 16.sp)
                 Slider(remHour.toFloat(), { remHour = it.toInt() }, valueRange = 0f..23f, steps = 22)
             }
 
             Spacer(Modifier.height(12.dp))
-
-            // Предупреждение перед концом месяца
             Text("⚠ Предупредить за N дней до конца месяца", fontWeight = FontWeight.Medium)
             Text(if (warnDays == 0) "Не предупреждать" else "За $warnDays дн.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             Slider(warnDays.toFloat(), { warnDays = it.toInt() }, valueRange = 0f..15f, steps = 14)
 
             Spacer(Modifier.height(24.dp))
-            Button(
-                onClick = { onSave(name, desc, cat, goal, parsedDays, remHour, warnDays, color) },
+            Button(onClick = { onSave(name, desc, cat, goal, parsedDays, remHour, warnDays, color) },
                 enabled = name.isNotBlank(),
-                modifier = Modifier.fillMaxWidth().height(52.dp)
-            ) { Text("Сохранить") }
+                modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Сохранить") }
             Spacer(Modifier.height(16.dp))
         }
     }
@@ -1424,22 +1240,15 @@ fun SettingsScreen(vm: HabitViewModel, onBack: () -> Unit, onTrash: () -> Unit) 
                 }
             }
 
-            Spacer(Modifier.height(16.dp))
-            HorizontalDivider()
-            Spacer(Modifier.height(16.dp))
-
+            Spacer(Modifier.height(16.dp)); HorizontalDivider(); Spacer(Modifier.height(16.dp))
             Text("📅 Календарь", fontWeight = FontWeight.Medium, fontSize = 16.sp)
-            Row(Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(checked = sundayFirst, onCheckedChange = { vm.setSundayFirst(it) })
                 Spacer(Modifier.width(8.dp))
                 Text("Начинать неделю с воскресенья", fontSize = 15.sp)
             }
 
-            Spacer(Modifier.height(16.dp))
-            HorizontalDivider()
-            Spacer(Modifier.height(16.dp))
-
+            Spacer(Modifier.height(16.dp)); HorizontalDivider(); Spacer(Modifier.height(16.dp))
             Text("🗑 Корзина", fontWeight = FontWeight.Medium, fontSize = 16.sp)
             Text("Удалённые задачи хранятся здесь и могут быть восстановлены",
                 fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1450,10 +1259,7 @@ fun SettingsScreen(vm: HabitViewModel, onBack: () -> Unit, onTrash: () -> Unit) 
                 Text("Открыть корзину (${trash.size})")
             }
 
-            Spacer(Modifier.height(16.dp))
-            HorizontalDivider()
-            Spacer(Modifier.height(16.dp))
-
+            Spacer(Modifier.height(16.dp)); HorizontalDivider(); Spacer(Modifier.height(16.dp))
             Text("📄 Экспорт PDF", fontWeight = FontWeight.Medium, fontSize = 16.sp)
             Spacer(Modifier.height(8.dp))
             OutlinedButton(onClick = {
@@ -1560,16 +1366,14 @@ fun YearScreen(vm: HabitViewModel, onBack: () -> Unit) {
                                 val d = h.isDoneIn(year, m)
                                 val sk = h.isSkippedIn(year, m)
                                 Box(Modifier.width(28.dp).height(32.dp), Alignment.Center) {
-                                    Text(
-                                        when { d -> "✓"; sk -> "—"; else -> "·" },
+                                    Text(when { d -> "✓"; sk -> "—"; else -> "·" },
                                         color = when {
                                             d -> habitColor(h.colorValue)
                                             sk -> Color(0xFF9E9E9E)
                                             else -> Color(0xFFBDBDBD)
                                         },
                                         fontWeight = if (d) FontWeight.Bold else FontWeight.Normal,
-                                        fontSize = 16.sp
-                                    )
+                                        fontSize = 16.sp)
                                 }
                             }
                             val dc = h.monthsDoneInYear(year)
