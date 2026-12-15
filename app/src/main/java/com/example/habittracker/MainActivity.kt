@@ -17,6 +17,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -402,8 +403,13 @@ fun HabitCard(habit: Habit, year: Int, month: Int, expanded: Boolean,
                 if (!isThisMonth) Text("Выбран день другого месяца.", fontSize = 12.sp)
                 else {
                     Column {
-                        OutlinedTextField(text, { text = it }, label = { Text("Комментарий") },
-                            modifier = Modifier.fillMaxWidth(), maxLines = 4)
+                        OutlinedTextField(
+                            value = text,
+                            onValueChange = { text = it },
+                            label = { Text("Комментарий") },
+                            modifier = Modifier.fillMaxWidth(),
+                            maxLines = 4
+                        )
                         Spacer(Modifier.height(8.dp))
                         Text("Например: «оплатил 5000 ₽»", fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -487,8 +493,13 @@ fun AddEditScreen(initial: Habit?, onSave: (String, Int, Int, Int, Int) -> Unit,
             navigationIcon = { IconButton(onCancel) { Icon(Icons.Default.Close, null) } })
     }) { pad ->
         Column(Modifier.padding(pad).padding(16.dp).fillMaxSize().verticalScroll(rememberScrollState())) {
-            OutlinedTextField(name, { name = it }, label = { Text("Название задачи") },
-                modifier = Modifier.fillMaxWidth(), singleLine = true)
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = { Text("Название задачи") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true
+            )
             Spacer(Modifier.height(16.dp))
             Text("🎨 Цвет задачи", fontWeight = FontWeight.Medium)
             Spacer(Modifier.height(8.dp))
