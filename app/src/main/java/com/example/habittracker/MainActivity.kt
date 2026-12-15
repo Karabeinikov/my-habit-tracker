@@ -146,6 +146,10 @@ class HabitViewModel(app: android.app.Application) : AndroidViewModel(app) {
         persist(); ReminderScheduler.cancel(getApplication(), id)
     }
 
+    /**
+     * Поставить/снять отметку на дату с комментарием.
+     * Задача выполняется раз в месяц: отметка на другой день переносится.
+     */
     fun toggleDate(habitId: String, date: LocalDate, comment: String = "") {
         habits.value = habits.value.map { h ->
             if (h.id != habitId) return@map h
@@ -158,6 +162,26 @@ class HabitViewModel(app: android.app.Application) : AndroidViewModel(app) {
             val newComments = if (sameDay) otherMonths
             else otherMonths.apply { put(d, comment) }
             h.copy(comments = newComments)
+        }
+        persist()
+    }
+
+    /** Снять отметку с даты */
+    fun removeDate(habitId: String, date: LocalDate) {
+        habits.value = habits.value.map { h ->
+            if (h.id != habitId) return@map h
+            h.copy(comments = h.comments - date.toString())
+        }
+        persist()
+    }
+
+    /** Изменить только комментарий у существующей отметки */
+    fun setComment(habitId: String, date: LocalDate, comment: String) {
+        habits.value = habits.value.map { h ->
+            if (h.id != habitId) return@map h
+            val d = date.toString()
+            if (!h.comments.containsKey(d)) return@map h
+            h.copy(comments = h.comments + (d to comment))
         }
         persist()
     }
@@ -365,7 +389,11 @@ fun MainScreen(
                     items(habits) { h ->
                         HabitCard(h, year, month, expandedId == h.id,
                             onToggle = { expandedId = if (expandedId == h.id) null else h.id },
-                            onDate = { d, c -> vm.toggleDate(h.id, d, c) },
+                            onDateClick = { d ->
+                                // сюда придёт дата из календаря; комментарий запрашивается в диалоге
+                            },
+                            onApplyComment = { d, c -> vm.toggleDate(h.id, d, c) },
+                            onRemoveComment = { d -> vm.removeDate(h.id, d) },
                             onEdit = { onEdit(h) },
                             onDelete = { vm.deleteHabit(h.id) })
                     }
@@ -375,16 +403,26 @@ fun MainScreen(
     }
 }
 
+/**
+ * Карточка задачи.
+ * Внутри держит состояние диалога комментария для календаря.
+ */
 @Composable
 fun HabitCard(
     habit: Habit, year: Int, month: Int, expanded: Boolean,
-    onToggle: () -> Unit, onDate: (LocalDate, String) -> Unit,
+    onToggle: () -> Unit,
+    onDateClick: (LocalDate) -> Unit, // не используется, оставлен для совместимости
+    onApplyComment: (LocalDate, String) -> Unit,
+    onRemoveComment: (LocalDate) -> Unit,
     onEdit: () -> Unit, onDelete: () -> Unit
 ) {
     val doneDate = habit.completedDateIn(year, month)
     val isDone = doneDate != null
     val today = LocalDate.now()
     val comment = doneDate?.let { habit.commentFor(it) } ?: ""
+
+    // Состояние диалога: null = закрыт, иначе дата, для которой открыт
+    var dialogDate by remember { mutableStateOf<LocalDate?>(null) }
 
     Card(Modifier.fillMaxWidth().padding(vertical = 6.dp), RoundedCornerShape(12.dp)) {
         Column(Modifier.padding(16.dp)) {
@@ -419,11 +457,89 @@ fun HabitCard(
                 Spacer(Modifier.height(12.dp))
                 HorizontalDivider()
                 Spacer(Modifier.height(12.dp))
-                CalendarGrid(year, month, doneDate?.dayOfMonth, today) { day ->
-                    onDate(LocalDate.of(year, month, day), "")
-                }
+                CalendarGrid(
+                    year = year,
+                    month = month,
+                    selectedDay = doneDate?.dayOfMonth,
+                    today = today,
+                    onDayClick = { day ->
+                        // Открываем диалог комментария для выбранного дня
+                        dialogDate = LocalDate.of(year, month, day)
+                    }
+                )
             }
         }
+    }
+
+    // ---- Диалог комментария ----
+    val d = dialogDate
+    if (d != null) {
+        val alreadyDone = habit.commentFor(d)
+        val isThisMonth = d.year == year && d.monthValue == month
+        val existingThisMonth = isThisMonth && doneDate != null
+
+        var text by remember(d) {
+            mutableStateOf(
+                if (existingThisMonth && d == doneDate) alreadyDone else ""
+            )
+        }
+
+        AlertDialog(
+            onDismissRequest = { dialogDate = null },
+            title = {
+                Text(
+                    "Комментарий к ${d.dayOfMonth} ${monthNameGen(d.monthValue)}",
+                    fontSize = 16.sp
+                )
+            },
+            text = {
+                Column {
+                    if (!isThisMonth) {
+                        Text("Выбран день другого месяца — отметьте его через календарь этого месяца.",
+                            fontSize = 12.sp, color = Color.Gray)
+                    } else {
+                        OutlinedTextField(
+                            value = text,
+                            onValueChange = { text = it },
+                            label = { Text("Комментарий (необязательно)") },
+                            modifier = Modifier.fillMaxWidth(),
+                            maxLines = 4
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text("Например: «оплатил 5000 ₽», «бегал 5 км»",
+                            fontSize = 11.sp, color = Color.Gray)
+                    }
+                }
+            },
+            confirmButton = {
+                if (isThisMonth) {
+                    if (existingThisMonth && d == doneDate) {
+                        // Уже отмечено — сохранить изменённый комментарий
+                        TextButton(onClick = {
+                            onApplyComment(d, text)
+                            dialogDate = null
+                        }) { Text("Сохранить") }
+                    } else {
+                        // Новый день — отметить (с комментарием)
+                        TextButton(onClick = {
+                            onApplyComment(d, text)
+                            dialogDate = null
+                        }) { Text("Отметить") }
+                    }
+                }
+            },
+            dismissButton = {
+                Row {
+                    if (existingThisMonth && d == doneDate) {
+                        TextButton(onClick = {
+                            onRemoveComment(d)
+                            dialogDate = null
+                        }) { Text("Снять отметку", color = Color(0xFFE53935)) }
+                    }
+                    TextButton(onClick = { dialogDate = null }) { Text("Отмена") }
+                }
+            }
+        )
     }
 }
 
