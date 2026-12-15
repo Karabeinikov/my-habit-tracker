@@ -6,6 +6,8 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -13,6 +15,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -33,6 +36,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -41,10 +46,12 @@ import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.work.*
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.TextStyle
@@ -63,6 +70,7 @@ data class Habit(
     val id: String, val name: String, val goalPerYear: Int = 0,
     val reminderDay: Int = 0, val reminderHour: Int = 9,
     val colorValue: Int = 0xFF4CAF50.toInt(),
+    val photoPath: String? = null,
     val comments: Map<String, String> = emptyMap()
 ) {
     fun completedDateIn(y: Int, m: Int): LocalDate? =
@@ -96,7 +104,9 @@ class HabitRepository(context: Context) {
                 id = o.getString("id"), name = o.getString("name"),
                 goalPerYear = o.optInt("goal", 0), reminderDay = o.optInt("reminderDay", 0),
                 reminderHour = o.optInt("reminderHour", 9),
-                colorValue = o.optInt("color", 0xFF4CAF50.toInt()), comments = cm
+                colorValue = o.optInt("color", 0xFF4CAF50.toInt()),
+                photoPath = o.optString("photo", "").ifBlank { null },
+                comments = cm
             )
         }
     }
@@ -107,6 +117,7 @@ class HabitRepository(context: Context) {
             o.put("id", h.id); o.put("name", h.name); o.put("goal", h.goalPerYear)
             o.put("reminderDay", h.reminderDay); o.put("reminderHour", h.reminderHour)
             o.put("color", h.colorValue)
+            if (h.photoPath != null) o.put("photo", h.photoPath)
             val co = JSONObject(); h.comments.forEach { (k, v) -> co.put(k, v) }
             o.put("comments", co); arr.put(o)
         }
@@ -138,6 +149,7 @@ class HabitViewModel(app: android.app.Application) : AndroidViewModel(app) {
         persist(); rescheduleAll()
     }
     fun deleteHabit(id: String) {
+        habits.value.firstOrNull { it.id == id }?.photoPath?.let { File(it).delete() }
         habits.value = habits.value.filter { it.id != id }
         persist(); ReminderScheduler.cancel(getApplication(), id)
     }
@@ -157,6 +169,14 @@ class HabitViewModel(app: android.app.Application) : AndroidViewModel(app) {
         habits.value = habits.value.map { h ->
             if (h.id != habitId) return@map h
             h.copy(comments = h.comments - date.toString())
+        }
+        persist()
+    }
+    fun setPhoto(habitId: String, path: String?) {
+        habits.value = habits.value.map { h ->
+            if (h.id != habitId) return@map h
+            h.photoPath?.let { old -> if (old != path) File(old).delete() }
+            h.copy(photoPath = path)
         }
         persist()
     }
@@ -345,7 +365,8 @@ fun MainScreen(vm: HabitViewModel, onAdd: () -> Unit, onYear: () -> Unit,
                             onApply = { d, c -> vm.toggleDate(h.id, d, c) },
                             onRemove = { d -> vm.removeDate(h.id, d) },
                             onEdit = { onEdit(h) },
-                            onDelete = { vm.deleteHabit(h.id) })
+                            onDelete = { vm.deleteHabit(h.id) },
+                            onPhotoChange = { path -> vm.setPhoto(h.id, path) })
                     }
                 }
             }
@@ -356,13 +377,40 @@ fun MainScreen(vm: HabitViewModel, onAdd: () -> Unit, onYear: () -> Unit,
 @Composable
 fun HabitCard(habit: Habit, year: Int, month: Int, expanded: Boolean,
               onToggle: () -> Unit, onApply: (LocalDate, String) -> Unit,
-              onRemove: (LocalDate) -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
+              onRemove: (LocalDate) -> Unit, onEdit: () -> Unit, onDelete: () -> Unit,
+              onPhotoChange: (String?) -> Unit) {
     val doneDate = habit.completedDateIn(year, month)
     val isDone = doneDate != null
     val today = LocalDate.now()
     val comment = doneDate?.let { habit.commentFor(it) } ?: ""
     val color = habitColor(habit.colorValue)
     var dialogDate by remember { mutableStateOf<LocalDate?>(null) }
+    var photoDialog by remember { mutableStateOf(false) }
+    val ctx = LocalContext.current
+
+    // Для съёмки:
+    var tempPhotoPath by remember { mutableStateOf<String?>(null) }
+    val takePictureLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.TakePicture()
+    ) { success ->
+        if (success && tempPhotoPath != null) {
+            onPhotoChange(tempPhotoPath)
+        }
+    }
+
+    // Запрос разрешения CAMERA (на всякий случай, на старых Android)
+    val cameraPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            // повторно пробуем открыть камеру
+            val newPath = createTempPhotoFile(ctx)
+            tempPhotoPath = newPath
+            takePictureLauncher.launch(
+                FileProvider.getUriForFile(ctx, ctx.packageName + ".fileprovider", File(newPath))
+            )
+        }
+    }
 
     Card(Modifier.fillMaxWidth().padding(vertical = 6.dp), RoundedCornerShape(12.dp)) {
         Column(Modifier.padding(16.dp)) {
@@ -391,10 +439,80 @@ fun HabitCard(habit: Habit, year: Int, month: Int, expanded: Boolean,
                 CalendarGrid(year, month, doneDate?.dayOfMonth, today, color) { day ->
                     dialogDate = LocalDate.of(year, month, day)
                 }
+                Spacer(Modifier.height(12.dp))
+                HorizontalDivider()
+                Spacer(Modifier.height(12.dp))
+                // Блок фото
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (habit.photoPath != null) {
+                        // Миниатюра
+                        Box(
+                            Modifier.size(64.dp).clip(RoundedCornerShape(8.dp))
+                                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp))
+                                .clickable { photoDialog = true }
+                        ) {
+                            val bmp = remember(habit.photoPath) {
+                                try { BitmapFactory.decodeFile(habit.photoPath) } catch (e: Exception) { null }
+                            }
+                            if (bmp != null) {
+                                Image(bitmap = bmp.asImageBitmap(), contentDescription = null,
+                                    modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                            } else {
+                                Box(Modifier.fillMaxSize(), Alignment.Center) {
+                                    Icon(Icons.Default.BrokenImage, null)
+                                }
+                            }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    OutlinedButton(onClick = {
+                        val needPerm = ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED
+                        val path = createTempPhotoFile(ctx)
+                        tempPhotoPath = path
+                        val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".fileprovider", File(path))
+                        if (needPerm) {
+                            cameraPermLauncher.launch(Manifest.permission.CAMERA)
+                        } else {
+                            takePictureLauncher.launch(uri)
+                        }
+                    }) {
+                        Icon(Icons.Default.PhotoCamera, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (habit.photoPath == null) "Добавить фото" else "Заменить фото")
+                    }
+                    if (habit.photoPath != null) {
+                        Spacer(Modifier.width(8.dp))
+                        TextButton(onClick = { onPhotoChange(null) }) {
+                            Text("Удалить", color = Color(0xFFE53935))
+                        }
+                    }
+                }
             }
         }
     }
 
+    // Диалог просмотра фото
+    if (photoDialog && habit.photoPath != null) {
+        val bmp = remember(habit.photoPath) {
+            try { BitmapFactory.decodeFile(habit.photoPath) } catch (e: Exception) { null }
+        }
+        AlertDialog(
+            onDismissRequest = { photoDialog = false },
+            confirmButton = { TextButton(onClick = { photoDialog = false }) { Text("Закрыть") } },
+            title = { Text(habit.name, fontSize = 16.sp) },
+            text = {
+                if (bmp != null) {
+                    Image(bitmap = bmp.asImageBitmap(), contentDescription = null,
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 400.dp),
+                        contentScale = ContentScale.Fit)
+                } else {
+                    Text("Не удалось загрузить фото")
+                }
+            }
+        )
+    }
+
+    // Диалог комментария
     val d = dialogDate
     if (d != null) {
         val isThisMonth = d.year == year && d.monthValue == month
@@ -435,6 +553,13 @@ fun HabitCard(habit: Habit, year: Int, month: Int, expanded: Boolean,
             }
         )
     }
+}
+
+fun createTempPhotoFile(ctx: Context): String {
+    val dir = File(ctx.filesDir, "photos")
+    if (!dir.exists()) dir.mkdirs()
+    val f = File(dir, "photo_${System.currentTimeMillis()}.jpg")
+    return f.absolutePath
 }
 
 fun monthNameGen(m: Int) = listOf("января","февраля","марта","апреля","мая","июня","июля","августа","сентября","октября","ноября","декабря")[m - 1]
