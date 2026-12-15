@@ -297,20 +297,24 @@ fun MainScreen(vm: HabitViewModel, onAdd: () -> Unit, onYear: () -> Unit,
 
     Scaffold(
         topBar = { TopAppBar(title = { Text("Трекер задач") }, actions = {
-            IconButton(onYear) { Icon(Icons.Default.CalendarMonth, "Сводка") }
-            IconButton(onExport) { Icon(Icons.Default.Share, "Экспорт") }
-            IconButton(onSettings) { Icon(Icons.Default.Settings, "Настройки") }
+            IconButton(onClick = onYear) { Icon(Icons.Default.CalendarMonth, "Сводка") }
+            IconButton(onClick = onExport) { Icon(Icons.Default.Share, "Экспорт") }
+            IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, "Настройки") }
         }) },
         floatingActionButton = {
-            ExtendedFloatingActionButton(onAdd, icon = { Icon(Icons.Default.Add, null) }, text = { Text("Задача") })
+            ExtendedFloatingActionButton(
+                onClick = onAdd,
+                icon = { Icon(Icons.Default.Add, null) },
+                text = { Text("Задача") }
+            )
         }
     ) { pad ->
         Column(Modifier.padding(pad).padding(16.dp).fillMaxSize()) {
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                IconButton({ vm.prevMonth() }) { Icon(Icons.Default.ChevronLeft, null) }
+                IconButton(onClick = { vm.prevMonth() }) { Icon(Icons.Default.ChevronLeft, null) }
                 val mn = LocalDate.of(year, month, 1).month.getDisplayName(TextStyle.FULL_STANDALONE, Locale("ru"))
                 Text("${mn.replaceFirstChar { it.uppercase() }} $year", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                IconButton({ vm.nextMonth() }) { Icon(Icons.Default.ChevronRight, null) }
+                IconButton(onClick = { vm.nextMonth() }) { Icon(Icons.Default.ChevronRight, null) }
             }
             if (total > 0) {
                 Spacer(Modifier.height(8.dp))
@@ -371,9 +375,9 @@ fun HabitCard(habit: Habit, year: Int, month: Int, expanded: Boolean,
                         Text("Цель ${habit.goalPerYear} мес/год • выполнено ${habit.monthsDoneInYear(year)}",
                             fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                IconButton(onToggle) { Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null) }
-                IconButton(onEdit) { Icon(Icons.Default.Edit, null) }
-                IconButton(onDelete) { Icon(Icons.Default.Delete, null, tint = Color(0xFFE53935)) }
+                IconButton(onClick = onToggle) { Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null) }
+                IconButton(onClick = onEdit) { Icon(Icons.Default.Edit, null) }
+                IconButton(onClick = onDelete) { Icon(Icons.Default.Delete, null, tint = Color(0xFFE53935)) }
             }
             Spacer(Modifier.height(4.dp))
             Text(
@@ -417,16 +421,16 @@ fun HabitCard(habit: Habit, year: Int, month: Int, expanded: Boolean,
                 }
             },
             confirmButton = {
-                if (isThisMonth) TextButton({ onApply(d, text); dialogDate = null }) {
+                if (isThisMonth) TextButton(onClick = { onApply(d, text); dialogDate = null }) {
                     Text(if (existing && d == doneDate) "Сохранить" else "Отметить")
                 }
             },
             dismissButton = {
                 Row {
-                    if (existing && d == doneDate) TextButton({ onRemove(d); dialogDate = null }) {
+                    if (existing && d == doneDate) TextButton(onClick = { onRemove(d); dialogDate = null }) {
                         Text("Снять", color = Color(0xFFE53935))
                     }
-                    TextButton({ dialogDate = null }) { Text("Отмена") }
+                    TextButton(onClick = { dialogDate = null }) { Text("Отмена") }
                 }
             }
         )
@@ -490,7 +494,7 @@ fun AddEditScreen(initial: Habit?, onSave: (String, Int, Int, Int, Int) -> Unit,
 
     Scaffold(topBar = {
         TopAppBar(title = { Text(if (initial == null) "Новая задача" else "Изменить") },
-            navigationIcon = { IconButton(onCancel) { Icon(Icons.Default.Close, null) } })
+            navigationIcon = { IconButton(onClick = onCancel) { Icon(Icons.Default.Close, null) } })
     }) { pad ->
         Column(Modifier.padding(pad).padding(16.dp).fillMaxSize().verticalScroll(rememberScrollState())) {
             OutlinedTextField(
@@ -528,8 +532,11 @@ fun AddEditScreen(initial: Habit?, onSave: (String, Int, Int, Int, Int) -> Unit,
                 Slider(remHour.toFloat(), { remHour = it.toInt() }, valueRange = 0f..23f, steps = 22)
             }
             Spacer(Modifier.height(24.dp))
-            Button({ onSave(name, goal, remDay, remHour, color) }, enabled = name.isNotBlank(),
-                modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Сохранить") }
+            Button(
+                onClick = { onSave(name, goal, remDay, remHour, color) },
+                enabled = name.isNotBlank(),
+                modifier = Modifier.fillMaxWidth().height(52.dp)
+            ) { Text("Сохранить") }
             Spacer(Modifier.height(16.dp))
         }
     }
@@ -540,7 +547,7 @@ fun AddEditScreen(initial: Habit?, onSave: (String, Int, Int, Int, Int) -> Unit,
 fun SettingsScreen(vm: HabitViewModel, onBack: () -> Unit) {
     val mode by vm.themeMode
     Scaffold(topBar = {
-        TopAppBar(title = { Text("Настройки") }, navigationIcon = { IconButton(onBack) { Icon(Icons.Default.ArrowBack, null) } })
+        TopAppBar(title = { Text("Настройки") }, navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } })
     }) { pad ->
         Column(Modifier.padding(pad).padding(16.dp).fillMaxSize()) {
             Text("🌙 Тема оформления", fontWeight = FontWeight.Medium, fontSize = 16.sp)
@@ -548,7 +555,7 @@ fun SettingsScreen(vm: HabitViewModel, onBack: () -> Unit) {
             ThemeMode.values().forEach { m ->
                 Row(Modifier.fillMaxWidth().clickable { vm.setTheme(m) }.padding(vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(mode == m, { vm.setTheme(m) })
+                    RadioButton(selected = mode == m, onClick = { vm.setTheme(m) })
                     Spacer(Modifier.width(8.dp))
                     Text(when (m) { ThemeMode.LIGHT -> "Светлая"; ThemeMode.DARK -> "Тёмная"; ThemeMode.SYSTEM -> "Как в системе" }, fontSize = 16.sp)
                 }
@@ -564,10 +571,10 @@ fun YearScreen(vm: HabitViewModel, onBack: () -> Unit) {
     var year by remember { mutableStateOf(LocalDate.now().year) }
     Scaffold(topBar = {
         TopAppBar(title = { Text("Сводка за $year") },
-            navigationIcon = { IconButton(onBack) { Icon(Icons.Default.ArrowBack, null) } },
+            navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } },
             actions = {
-                IconButton({ year-- }) { Icon(Icons.Default.ChevronLeft, null) }
-                IconButton({ year++ }) { Icon(Icons.Default.ChevronRight, null) }
+                IconButton(onClick = { year-- }) { Icon(Icons.Default.ChevronLeft, null) }
+                IconButton(onClick = { year++ }) { Icon(Icons.Default.ChevronRight, null) }
             })
     }) { pad ->
         Column(Modifier.padding(pad).padding(16.dp).fillMaxSize()) {
